@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Select, SelectItem } from '@heroui/react'
 import { Container } from '@/types'
 
@@ -15,12 +15,6 @@ export function EditableContainerCell({
     children: React.ReactNode
 }) {
     const [isEditing, setIsEditing] = useState(false)
-    const [currentValue, setCurrentValue] = useState(value)
-
-    useEffect(() => {
-        setCurrentValue(value)
-    }, [value])
-
     const handleDoubleClick = () => setIsEditing(true)
 
     if (isEditing) {
@@ -28,12 +22,12 @@ export function EditableContainerCell({
             <Select
                 autoFocus
                 aria-label="コンテナ選択"
+                disallowEmptySelection
                 placeholder="コンテナを選択"
-                selectedKeys={currentValue ? new Set([currentValue]) : new Set()}
+                selectedKeys={value ? new Set([value]) : new Set()}
                 onSelectionChange={(keys) => {
                     const selectedKey = Array.from(keys)[0] as string
-                    const newValue = selectedKey || ''
-                    setCurrentValue(newValue)
+                    const newValue = selectedKey === '__none__' ? '' : selectedKey
                     // 選択時に即座に保存
                     if (newValue !== value) {
                         onSave(newValue)
@@ -45,11 +39,10 @@ export function EditableContainerCell({
                 onClose={() => {
                     // 何も選択せずに閉じた場合は編集モードを解除
                     setIsEditing(false)
-                    setCurrentValue(value)
                 }}
             >
                 {[
-                    <SelectItem key="" textValue="なし">なし</SelectItem>,
+                    <SelectItem key="__none__" textValue="なし">なし</SelectItem>,
                     ...containers.map((container: Container) => {
                         const displayText = `${container.name} - ${container.location}`
                         return (
@@ -64,7 +57,7 @@ export function EditableContainerCell({
     }
 
     return (
-        <div onDoubleClick={handleDoubleClick} className="cursor-pointer w-full h-full p-2 -m-2">
+        <div data-editable title="ダブルクリックで編集" onDoubleClick={handleDoubleClick}>
             {children}
         </div>
     )

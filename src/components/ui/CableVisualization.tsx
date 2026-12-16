@@ -11,7 +11,7 @@ export function CableVisualization({
   size = 'md', 
   showLabels = false 
 }: CableVisualizationProps) {
-  const { data: cableColorsData, isLoading, error } = useCableColors()
+  const { data: cableColorsData, isLoading } = useCableColors()
   const cableColors = cableColorsData?.data || []
 
   // Fallback colors when data is not available
@@ -32,6 +32,8 @@ export function CableVisualization({
 
   // Get color hex code by name
   const getColorHex = (colorName: string) => {
+    if (/^#[0-9a-f]{6}$/i.test(colorName)) return colorName
+
     // First try to find in loaded cable colors data
     const color = cableColors.find(c => c.name === colorName)
     if (color?.hex_code) {
@@ -51,18 +53,6 @@ export function CableVisualization({
     }
     const hue = Math.abs(hash) % 360
     return `hsl(${hue}, 70%, 50%)`
-  }
-
-  // Debug logging
-  if (process.env.NODE_ENV === 'development') {
-    console.log('CableVisualization Debug:', {
-      colorNames,
-      cableColorsData,
-      isLoading,
-      error,
-      cableColors: cableColors.length,
-      sampleColors: colorNames.slice(0, 3).map(name => ({ name, hex: getColorHex(name) }))
-    })
   }
 
   if (!colorNames.length) {
@@ -115,7 +105,8 @@ export function CableVisualization({
   return (
     <div className="flex flex-col gap-1">
       {/* Cable visualization */}
-      <div className={`flex items-center ${config.gap}`}>
+      <div className={`hd-color-list flex items-center ${config.gap}`} role="img"
+        aria-label={'端子側からのケーブル色 ' + colorNames.join('、')}>
         {/* Left connector (端子) */}
         <div className={`${config.connectorl} bg-gray-400 rounded-sm`} />
         

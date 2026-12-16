@@ -1,0 +1,79 @@
+.dashboard { --space:20px; }
+.dash-metrics, .dash-grid, .dash-stack {display:grid; gap:var(--space); align-content:start; min-width:0;}
+.dash-metrics {grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:var(--space);}
+.dash-metric {position:relative; display:flex; align-items:center; gap:16px; padding:22px; transition:border-color .18s, box-shadow .18s;}
+.dash-metric:hover {border-color:var(--quiet); box-shadow:0 3px 8px #141b2710;}
+.dash-metric > svg {position:absolute; top:16px; right:16px; color:var(--quiet); }
+.dash-symbol {width:37px; height:37px; border-radius:10px; flex-shrink:0; display:grid; place-items:center; color:var(--sub); background:var(--soft);}
+.dash-metric .dash-symbol {width:46px; height:46px; border-radius:13px;}
+.dash-metric .hd-total {background:var(--blue-tint); color:var(--blue);}
+.dash-metric .hd-available {background:var(--positive-tint); color:var(--positive);}
+.dash-metric .hd-loaned {background:var(--pending-tint); color:var(--pending);}
+.dash-metric p {font-size:13px; color:var(--sub); margin-bottom:3px; font-weight:550;}
+.dash-metric strong {font-size:30px; font-weight:680; line-height:1.15; letter-spacing:-.03em;}
+.dash-metric small {font-size:12px; font-weight:500; color:var(--quiet); margin-left:6px;}
+.dash-grid {grid-template-columns:minmax(0, 1.86fr) minmax(330px,1fr); align-items:start;}
+.dash-row {display:grid; align-items:center; grid-template-columns:minmax(0,1.9fr) minmax(0,1fr) 86px 16px; gap:14px; padding:14px 22px; border-top:1px solid var(--line); }
+.dash-rows, .dash-boxes {border-radius:inherit; overflow:hidden;}
+.dash-row:hover, .dash-box:hover, .dash-create:hover {background:var(--soft);}
+.dash-row .hd-badge {justify-self:start;}
+.dash-row > svg, .dash-box > svg {color:var(--quiet);}
+.dash-name, .dash-box, .dash-meta, .dash-create {display:flex; align-items:center; gap:12px; min-width:0;}
+.dash-row strong, .dash-box strong {font-size:14px; font-weight:620; display:block; line-height:1.5; overflow-wrap:anywhere;}
+.dash-name small, .dash-box small {font-size:12px; display:block; color:var(--quiet); margin-top:2px; overflow-wrap:anywhere;}
+.dash-meta {font-size:13px; gap:5px; color:var(--sub); overflow-wrap:anywhere;}
+.dash-labels {padding:10px 22px; background:color-mix(in srgb, var(--soft) 68%, var(--paper)); color:var(--sub); font-size:12px; font-weight:500; pointer-events:none;}
+.dash-box {padding:12px 21px; border-top:1px solid var(--line);}
+.dash-box > span:nth-last-child(2) {font-size:13px; white-space:nowrap; margin-left:auto; color:var(--sub);}
+.dash-create {padding:15px; justify-content:center; border-top:1px solid var(--line); font-size:13px; font-weight:600; gap:6px;}
+.dash-month {padding:4px 9px; background:var(--soft); border-radius:7px;}
+.dash-scan {position:relative; background:#ffe57d; color:#242219; border-radius:15px; overflow:hidden; padding:24px 22px; isolation:isolate; border:1px solid #f4d35d;}
+.dash-scan::before {position:absolute; inset:0; background:radial-gradient(#986c1660 0.8px, transparent 1px) 0 0/11px 11px; content:""; mask-image:linear-gradient(100deg,transparent 30%,#000); z-index:-2;}
+.dash-scan img {width:46%; right:2.5%; position:absolute; top:50%; transform:translateY(-50%); z-index:-1; max-height:94%;}
+.dash-scan h2 {font-size:20px; font-weight:730;}
+.dash-scan p {color:#514321; font-weight:500; font-size:13px; line-height:1.75; margin:7px 0 20px;}
+.dash-scan .hd-btn {background:#242528; color:white; border:0; padding:0 14px; }
+.dash-scan .hd-btn:hover {background:#41434a;}
+@media (max-width:1310px) {
+  .dashboard {--space:16px;}
+  .dash-metric {padding:19px; gap:12px;}
+}
+@media (max-width:960px) {
+  .dash-grid {grid-template-columns: minmax(0,1fr);}
+  .dash-stack {display:contents;}
+  .dash-scan {order:-1; display:flex; align-items:center; gap:15px; padding:16px 22px;}
+  .dash-scan p {margin:0; font-size:12px;}
+  .dash-scan img {right:16px; width:94px;}
+  .dash-scan .hd-btn {margin-left:auto; margin-right:100px;}
+  .dash-metric {padding:15px; gap:10px;}
+  .dash-metric .dash-symbol {width:36px; height:36px;}
+  .dash-metric > svg {top:10px; right:10px;}
+}
+@media (max-width:767px) {
+  .dashboard {--space:14px;}
+  .dash-metrics {grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px;}
+  .dash-metric {padding:13px; gap:12px;}
+  .dash-metric > svg {display:none;}
+  .dash-metric strong {font-size:24px;}
+  .dash-metric p {font-size:12px;}
+  .dash-row {grid-template-columns:minmax(0,1fr) auto 14px; gap:10px; padding:12px 16px;}
+  .dash-labels, .dash-meta {display:none;}
+  .dash-box {padding:12px 16px;}
+  .dash-name {gap:10px;}
+  .dash-scan {padding:16px; gap:10px; border-radius:12px; display:block;}
+  .dash-scan h2 {font-size:17px;}
+  .dash-scan p {margin:3px 0 10px;}
+  .dash-scan p br {display:none;}
+  .dash-scan img {width:33%; right:2.5%;}
+  .dash-scan .hd-btn {margin:0; min-height:35px; font-size:12px;}
+  .dash-name strong, .dash-box strong {font-size:13px;}
+  .dash-metric .dash-symbol {border-radius:9px;}
+}
+@media (max-width:419px) {
+  .dash-scan p br {display:initial;}
+  .dash-scan img {width:41%;}
+  .dash-row .dash-symbol {display:none;}
+  .dash-row, .dash-box {gap:8px;}
+  .dash-metric {padding:12px 10px; gap:8px;}
+  .dash-metric .dash-symbol {width:32px; height:32px;}
+}

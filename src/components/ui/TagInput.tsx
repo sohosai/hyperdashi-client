@@ -95,6 +95,7 @@ export function TagInput({
     }
 
     const handleKeyPress = (e: React.KeyboardEvent) => {
+        if (e.nativeEvent.isComposing) return
         if (e.key === 'Enter') {
             e.preventDefault()
             const existingTag = allTags.find(t => t.name === inputValue)
@@ -116,6 +117,7 @@ export function TagInput({
 
     return (
         <div className="space-y-2">
+            {createTag.error && <p role="alert" className="text-danger text-sm">タグの登録に失敗しました。</p>}
             <label className="text-sm font-medium flex items-center gap-2">
                 <TagIcon size={14} className="text-primary" />
                 {label}

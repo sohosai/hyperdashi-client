@@ -1,91 +1,46 @@
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { InventoryImage } from '@/components/ui/InventoryImage'
+import { useState, useCallback } from 'react'
 import { useDropzone } from 'react-dropzone'
-import { Button, Card, CardBody, Image, Progress } from '@heroui/react'
+import { Button, Card, CardBody, Progress } from '@heroui/react'
 import { Upload, X, Image as ImageIcon } from 'lucide-react'
 import { imagesService } from '@/services/images'
 
 interface ImageUploadProps {
   currentImageUrl?: string
   onImageChange: (imageUrl: string | null) => void
+  onUploadingChange: (uploading: boolean) => void
   maxSize?: number // MB
 }
 
 export function ImageUpload({ 
   currentImageUrl, 
   onImageChange, 
+  onUploadingChange,
   maxSize = 20 // MB 
 }: ImageUploadProps) {
   const [isUploading, setIsUploading] = useState(false)
-  const [uploadProgress, setUploadProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
-  const currentBlobUrlRef = useRef<string | null>(null)
 
   const onDrop = useCallback(async (acceptedFiles: File[]) => {
     const file = acceptedFiles[0]
-    if (!file) return
-
+    if (!file || isUploading) return
     setError(null)
     setIsUploading(true)
-    setUploadProgress(0)
-
+    onUploadingChange(true)
     try {
-      // Simulate upload progress
-      const interval = setInterval(() => {
-        setUploadProgress(prev => {
-          if (prev >= 90) {
-            clearInterval(interval)
-            return 90
-          }
-          return prev + 10
-        })
-      }, 100)
-
-      // Create a local URL for immediate preview
-      const localUrl = URL.createObjectURL(file)
-      
-      // Clean up previous blob URL if exists
-      if (currentBlobUrlRef.current) {
-        URL.revokeObjectURL(currentBlobUrlRef.current)
-      }
-      currentBlobUrlRef.current = localUrl
-      
-      // Show preview immediately
-      onImageChange(localUrl)
-      
-      try {
-        // Upload to API
-        const response = await imagesService.upload(file)
-        
-        // Complete progress
-        setUploadProgress(100)
-        
-        // Replace blob URL with server URL
-        setTimeout(() => {
-          URL.revokeObjectURL(localUrl)
-          currentBlobUrlRef.current = null
-          onImageChange(response.url)
-          setIsUploading(false)
-          setUploadProgress(0)
-        }, 500)
-        
-      } catch (uploadError) {
-        console.error('Upload failed:', uploadError)
-        // Keep the blob URL for preview, but show error
-        setError('アップロードに失敗しました。プレビューのみ表示されています。')
-        setUploadProgress(100)
-        setIsUploading(false)
-        throw uploadError
-      }
-
-    } catch (error) {
-      setError('画像のアップロードに失敗しました')
+      const response = await imagesService.upload(file)
+      onImageChange(response.url)
+    } catch {
+      setError('画像のアップロードに失敗しました。もう一度お試しください。')
+    } finally {
       setIsUploading(false)
-      setUploadProgress(0)
+      onUploadingChange(false)
     }
-  }, [onImageChange])
+  }, [isUploading, onImageChange, onUploadingChange])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    disabled: isUploading,
     accept: {
       'image/*': ['.jpeg', '.jpg', '.png', '.gif', '.webp']
     },
@@ -104,43 +59,21 @@ export function ImageUpload({
   })
 
   const removeImage = () => {
-    // Clean up blob URL if exists
-    if (currentBlobUrlRef.current && currentImageUrl === currentBlobUrlRef.current) {
-      URL.revokeObjectURL(currentBlobUrlRef.current)
-      currentBlobUrlRef.current = null
-    }
     onImageChange(null)
     setError(null)
   }
 
-  // Cleanup blob URLs on unmount or when currentImageUrl changes
-  useEffect(() => {
-    return () => {
-      if (currentBlobUrlRef.current) {
-        URL.revokeObjectURL(currentBlobUrlRef.current)
-      }
-    }
-  }, [])
-
-  useEffect(() => {
-    // If currentImageUrl changes and it's not our current blob URL, clean up the old blob URL
-    if (currentBlobUrlRef.current && currentImageUrl !== currentBlobUrlRef.current) {
-      URL.revokeObjectURL(currentBlobUrlRef.current)
-      currentBlobUrlRef.current = null
-    }
-  }, [currentImageUrl])
-
   return (
     <div className="space-y-4">
-      <label className="text-sm font-medium">備品画像</label>
+      <label className="text-sm font-medium">画像</label>
       
       {currentImageUrl ? (
         <Card className="relative">
           <CardBody className="p-4">
             <div className="relative">
-              <Image
+              <InventoryImage
                 src={currentImageUrl}
-                alt="備品画像"
+                alt="登録画像"
                 className="w-full h-48 object-cover rounded-lg"
               />
               <Button
@@ -149,6 +82,7 @@ export function ImageUpload({
                 variant="flat"
                 size="sm"
                 className="absolute top-2 right-2"
+                aria-label="画像を削除"
                 onPress={removeImage}
               >
                 <X size={16} />
@@ -178,7 +112,8 @@ export function ImageUpload({
                 <div className="w-full space-y-2">
                   <p className="text-sm">アップロード中...</p>
                   <Progress 
-                    value={uploadProgress} 
+                    isIndeterminate
+                    aria-label="画像をアップロード中"
                     color="primary"
                     className="w-full"
                   />
@@ -204,7 +139,7 @@ export function ImageUpload({
       )}
 
       {error && (
-        <p className="text-danger text-sm">{error}</p>
+        <p role="alert" className="text-danger text-sm">{error}</p>
       )}
     </div>
   )

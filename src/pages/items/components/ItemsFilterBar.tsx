@@ -1,6 +1,7 @@
 import { Input, Button, Popover, PopoverTrigger, PopoverContent } from '@heroui/react'
 import { Download, Search, Settings } from 'lucide-react'
-import { AdvancedFilters, FilterState } from '@/components/ui/AdvancedFilters'
+import type { FilterState } from '@/utils/itemParams'
+import { AdvancedFilters } from '@/components/ui/AdvancedFilters'
 import { Container, Item } from '@/types'
 import { ColumnDef } from '@/components/ui/EnhancedList'
 import { ColumnSettingsContent } from './ColumnSettingsModal'
@@ -8,13 +9,11 @@ import { ColumnSettingsContent } from './ColumnSettingsModal'
 interface ItemsFilterBarProps {
     searchTerm: string
     setSearchTerm: (term: string) => void
-    setPage: (page: number) => void
     filters: FilterState
     onFiltersChange: (filters: FilterState) => void
     containers: Container[]
     uniqueValues: {
         storageLocations: string[]
-        connectionNames: string[]
         cableColors: string[]
     }
     // Column settings props
@@ -33,7 +32,6 @@ interface ItemsFilterBarProps {
 export function ItemsFilterBar({
     searchTerm,
     setSearchTerm,
-    setPage,
     filters,
     onFiltersChange,
     containers,
@@ -50,23 +48,18 @@ export function ItemsFilterBar({
     isExportingCsv = false,
 }: ItemsFilterBarProps) {
     return (
-        <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-4">
+        <div className="hd-tools">
             <Input
+                aria-label="備品検索"
                 isClearable
-                className="w-full lg:max-w-md"
+                className="min-w-0"
                 placeholder="名称・ラベル・型番で検索..."
-                startContent={<Search />}
+                startContent={<Search size={17} />}
                 value={searchTerm}
-                onClear={() => {
-                    setSearchTerm('')
-                    setPage(1)
-                }}
-                onValueChange={(value) => {
-                    setSearchTerm(value)
-                    setPage(1)
-                }}
-                />
-            <div className="flex items-center gap-2">
+                onClear={() => setSearchTerm('')}
+                onValueChange={setSearchTerm}
+            />
+            <div className="contents">
                 <Button
                     size="sm"
                     variant="bordered"
@@ -80,10 +73,7 @@ export function ItemsFilterBar({
 
                 <AdvancedFilters
                     filters={filters}
-                    onFiltersChange={(newFilters) => {
-                        onFiltersChange(newFilters)
-                        setPage(1)
-                    }}
+                    onFiltersChange={onFiltersChange}
                     containers={containers}
                     uniqueValues={uniqueValues}
                 />
@@ -93,10 +83,11 @@ export function ItemsFilterBar({
                         <Button
                             size="sm"
                             variant="bordered"
-                            aria-label="カラム設定"
+                            className="hidden lg:inline-flex"
+                            aria-label="表示列"
                             startContent={<Settings size={16} />}
                         >
-                            カラム設定
+                            表示列
                         </Button>
                     </PopoverTrigger>
                     <PopoverContent>

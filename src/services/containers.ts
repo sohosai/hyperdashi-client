@@ -16,6 +16,7 @@ export interface ContainerWithItemCount extends Container {
 }
 
 export interface CreateContainerRequest {
+  is_disposed?: boolean
   id?: string
   name: string
   description?: string
@@ -77,12 +78,12 @@ export const containerService = {
   },
 
   async checkContainerId(id: string): Promise<{ exists: boolean }> {
-    const response = await api.get<{ exists: boolean }>(`/containers/check/${id}`)
+    const response = await api.get<{ exists: boolean }>(`/containers/check/${encodeURIComponent(id)}`)
     return response.data
   },
 
   async getContainer(id: string): Promise<GetContainerResponse> {
-    const response = await api.get<GetContainerResponse>(`/containers/${id}`)
+    const response = await api.get<GetContainerResponse>(`/containers/${encodeURIComponent(id)}`)
     return response.data
   },
 
@@ -102,12 +103,12 @@ export const containerService = {
   },
 
   async updateContainer(id: string, data: UpdateContainerRequest): Promise<UpdateContainerResponse> {
-    const response = await api.put<UpdateContainerResponse>(`/containers/${id}`, data)
+    const response = await api.put<UpdateContainerResponse>(`/containers/${encodeURIComponent(id)}`, data)
     return response.data
   },
 
   async deleteContainer(id: string): Promise<void> {
-    await api.delete(`/containers/${id}`)
+    await api.delete(`/containers/${encodeURIComponent(id)}`)
   },
 
   async getContainersByLocation(location: string): Promise<ListContainersResponse> {

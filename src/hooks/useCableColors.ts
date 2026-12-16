@@ -1,3 +1,4 @@
+import { collectPages } from '@/utils/list'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { cableColorsService } from '@/services/cableColors'
 
@@ -7,7 +8,9 @@ export function useCableColors(params?: {
 }) {
   return useQuery({
     queryKey: ['cableColors', params],
-    queryFn: () => cableColorsService.getAll(params),
+    queryFn: () => params
+      ? cableColorsService.getAll(params)
+      : collectPages(page => cableColorsService.getAll({ page, per_page: 100 })),
   })
 }
 

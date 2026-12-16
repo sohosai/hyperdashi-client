@@ -1,54 +1,20 @@
-import { useEffect, useState } from 'react'
-import { Chip } from '@heroui/react'
-import { Wifi, WifiOff } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
 import { healthService } from '@/services'
 
 export function ConnectionStatus() {
-  const [isConnected, setIsConnected] = useState<boolean | null>(null)
-  const [isChecking, setIsChecking] = useState(false)
-
-  const checkConnection = async () => {
-    setIsChecking(true)
-    try {
-      const connected = await healthService.ping()
-      setIsConnected(connected)
-    } catch (error) {
-      setIsConnected(false)
-    } finally {
-      setIsChecking(false)
-    }
-  }
-
-  useEffect(() => {
-    checkConnection()
-    // Check connection every 30 seconds
-    const interval = setInterval(checkConnection, 30000)
-    return () => clearInterval(interval)
-  }, [])
-
-  if (isConnected === null) {
-    return (
-      <Chip
-        size="sm"
-        variant="flat"
-        color="default"
-        startContent={<Wifi size={14} />}
-      >
-        接続確認中...
-      </Chip>
-    )
-  }
-
+  const status = useQuery({
+    queryKey: ['connection'],
+    queryFn: () => healthService.ping(),
+    refetchInterval: 30000,
+    networkMode: 'always',
+  })
   return (
-    <Chip
-      size="sm"
-      variant="flat"
-      color={isConnected ? 'success' : 'danger'}
-      startContent={isConnected ? <Wifi size={14} /> : <WifiOff size={14} />}
-      className="cursor-pointer"
-      onClick={checkConnection}
-    >
-      {isChecking ? '確認中...' : isConnected ? 'API接続済み' : 'API未接続'}
-    </Chip>
+    <button className="hd-connection" onClick={() => status.refetch()} disabled={status.isFetching}
+      title="接続状態を再確認">
+      <span className={status.isFetching ? 'bg-default-400' : status.data ? 'bg-emerald-500' : 'bg-danger'} />
+      {status.isFetching ? '接続確認中' : status.data ? 'API接続済み' : 'API未接続'}
+      <RefreshCw size={14} className={status.isFetching ? 'animate-spin' : ''} />
+    </button>
   )
 }

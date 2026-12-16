@@ -4,6 +4,7 @@ import { HeroUIProvider } from '@heroui/react'
 import { ThemeProvider } from './contexts/ThemeContext'
 import App from './App'
 import './styles/globals.css'
+import './styles/workspace.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

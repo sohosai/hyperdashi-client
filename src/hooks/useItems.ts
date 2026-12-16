@@ -1,27 +1,23 @@
+import { collectPages } from '@/utils/list'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { itemsService } from '@/services'
-import { Item } from '@/types'
+import type { ItemPayload } from '@/types'
+import type { ItemQuery } from '@/utils/itemParams'
 
-type UpdateItemPayload = Partial<Omit<Item, 'id' | 'created_at' | 'updated_at' | 'remarks'>> & {
-  remarks?: string | null
-}
-
-export function useItems(params?: {
-  page?: number
-  per_page?: number
-  search?: string
-  name?: string
-  label_id?: string
-  model_number?: string
-  connection_names?: string
-  status?: 'available' | 'on_loan' | 'disposed'
-  container_id?: string
-  storage_type?: string
-  cable_color_pattern?: string
-}) {
+export function useItems(params?: ItemQuery) {
   return useQuery({
     queryKey: ['items', params],
     queryFn: () => itemsService.getAll(params),
+  })
+}
+
+export function useCableCandidates(connector?: string) {
+  return useQuery({
+    queryKey: ['items', 'cableCandidates', connector],
+    enabled: !!connector,
+    queryFn: () => collectPages(page => itemsService.getAll({
+      page, per_page: 200, connection_names: connector,
+    })),
   })
 }
 
@@ -40,6 +36,7 @@ export function useCreateItem() {
     mutationFn: itemsService.create,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -48,11 +45,11 @@ export function useUpdateItem() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: ({ id, data }: { id: string; data: UpdateItemPayload }) =>
+    mutationFn: ({ id, data }: { id: string; data: Partial<ItemPayload> }) =>
       itemsService.update(id, data),
-    onSuccess: (_, { id }) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
-      queryClient.invalidateQueries({ queryKey: ['items', id] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -64,6 +61,7 @@ export function useDeleteItem() {
     mutationFn: itemsService.delete,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -74,8 +72,8 @@ export function useUploadItemImage() {
   return useMutation({
     mutationFn: ({ id, file }: { id: string; file: File }) =>
       itemsService.uploadImage(id, file),
-    onSuccess: (_, { id }) => {
-      queryClient.invalidateQueries({ queryKey: ['items', id] })
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['items'] })
     },
   })
 }
@@ -85,9 +83,9 @@ export function useDisposeItem() {
 
   return useMutation({
     mutationFn: itemsService.dispose,
-    onSuccess: (_, id) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
-      queryClient.invalidateQueries({ queryKey: ['items', id] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -97,9 +95,9 @@ export function useUndisposeItem() {
 
   return useMutation({
     mutationFn: itemsService.undispose,
-    onSuccess: (_, id) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
-      queryClient.invalidateQueries({ queryKey: ['items', id] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -120,6 +118,7 @@ export function useBulkDeleteItems() {
     mutationFn: itemsService.bulkDelete,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -132,6 +131,7 @@ export function useBulkUpdateItemsDisposedStatus() {
       itemsService.bulkUpdateDisposedStatus(ids, is_disposed),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -144,6 +144,7 @@ export function useBulkMoveToContainer() {
       itemsService.bulkMoveToContainer(ids, containerId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }
@@ -156,6 +157,7 @@ export function useBulkUpdateStorageLocation() {
       itemsService.bulkUpdateStorageLocation(ids, storageLocation),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['items'] })
+      queryClient.invalidateQueries({ queryKey: ['containers'] })
     },
   })
 }

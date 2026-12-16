@@ -1,66 +1,12 @@
-import { useState, useMemo, useCallback, useEffect } from 'react'
-import { Autocomplete, AutocompleteItem } from '@heroui/react'
+import { InlineCreateRow } from '@/components/ui/InlineCreateRow'
+import { ListHeading, StatusFilter } from '@/components/ui/ListControls'
+import { useWorkspace } from '@/components/layout/Layout'
+import { InventoryImage } from '@/components/ui/InventoryImage'
+import { MobileSort } from '@/components/ui/MobileSort'
+import { useState, useEffect } from 'react'
 import { AdvancedContainerFilters, ContainerFilterState } from '@/components/ui/AdvancedContainerFilters'
-
-// EditableAutocompleteCell for grid editing with suggestions
-function EditableAutocompleteCell({
-  value,
-  onSave,
-  suggestions,
-  children,
-}: {
-  value: string
-  onSave: (value: string) => void
-  suggestions: string[]
-  children: React.ReactNode
-}) {
-  const [isEditing, setIsEditing] = useState(false)
-  const [currentValue, setCurrentValue] = useState(value)
-
-  useEffect(() => {
-    setCurrentValue(value)
-  }, [value])
-
-  const handleDoubleClick = () => setIsEditing(true)
-  const handleSave = () => {
-    if (currentValue !== value) onSave(currentValue)
-    setIsEditing(false)
-  }
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSave()
-    else if (e.key === 'Escape') {
-      setCurrentValue(value)
-      setIsEditing(false)
-    }
-  }
-
-  if (isEditing) {
-    return (
-      <Autocomplete
-        autoFocus
-        label="場所"
-        placeholder="場所"
-        value={currentValue}
-        onValueChange={setCurrentValue}
-        onBlur={handleSave}
-        onKeyDown={handleKeyDown}
-        size="sm"
-        className="min-w-[120px]"
-      >
-        {suggestions.map(loc => (
-          <AutocompleteItem key={loc}>{loc}</AutocompleteItem>
-        ))}
-      </Autocomplete>
-    )
-  }
-
-  return (
-    <div onDoubleClick={handleDoubleClick} className="cursor-pointer w-full h-full p-2 -m-2">
-      {children}
-    </div>
-  )
-}
-import { Link } from 'react-router-dom'
+import { visibleIds, savedColumns, inDateRange } from '@/utils/list'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Button,
   Input,
@@ -72,13 +18,12 @@ import {
   SortDescriptor,
   Selection,
 } from '@heroui/react'
-import { Plus, Search, Package, Edit, Eye, Trash2, RotateCcw, GripVertical, Settings } from 'lucide-react'
+import { Search, Package, Edit, Eye, Trash2, RotateCcw, GripVertical, Settings } from 'lucide-react'
 import {
   useContainers,
   useUpdateContainer,
   useCreateContainer,
-  // useBulkDeleteContainers,
-  // useBulkUpdateContainersDisposedStatus,
+  useBulkUpdateContainersDisposedStatus,
 } from '@/hooks'
 import { ContainerWithItemCount } from '@/services'
 import { EnhancedList, ColumnDef } from '@/components/ui/EnhancedList'
@@ -107,23 +52,44 @@ export function ContainersList() {
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
   );
-  const [searchQuery, setSearchQuery] = useState('')
-  const [sortDescriptor, setSortDescriptor] = useState<SortDescriptor>({
-    column: 'created_at',
-    direction: 'descending',
-  })
+  const { confirm } = useWorkspace()
+  const [params, setParams] = useSearchParams()
+  const origin = { list: '/containers?' + params }
+  const searchQuery = params.get('search') ?? ''
+  const sortDescriptor: SortDescriptor = {
+    column: params.get('sort_by') || 'created_at',
+    direction: params.get('sort_order') === 'asc' ? 'ascending' : 'descending',
+  }
   const [selectedKeys, setSelectedKeys] = useState<Selection>(new Set())
-
-  // Advanced filters state
-  const [filters, setFilters] = useState<ContainerFilterState>({})
+  const filters: ContainerFilterState = {}
+  const fields = ['name', 'location', 'remarks', 'item_count_from', 'item_count_to',
+    'created_at_from', 'created_at_to', 'updated_at_from', 'updated_at_to'] as const
+  for (const key of fields) {
+    const value = params.get(key)
+    if (value) filters[key] = value
+  }
+  const status = params.get('status')
+  if (status === 'active' || status === 'disposed') filters.status = status
+  const update = (values: Record<string, string | undefined>, replace = true) => {
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(values)) {
+      if (value) next.set(key, value)
+      else next.delete(key)
+    }
+    setParams(next, { replace })
+  }
+  const setSearchQuery = (search: string) => update({ search })
+  const setSortDescriptor = (sort: SortDescriptor) => update({
+    sort_by: String(sort.column), sort_order: sort.direction === 'ascending' ? 'asc' : 'desc',
+  }, false)
 
   // Column selection state
   // All possible columns for Container
   const allColumnDefs: ColumnDef<ContainerWithItemCount>[] = [
     { key: 'name', label: '名称', sortable: true },
     { key: 'location', label: '場所', sortable: true },
-    { key: 'remarks' as keyof ContainerWithItemCount, label: '備考' },
-    { key: 'image_url' as keyof ContainerWithItemCount, label: '画像' },
+    { key: 'description', label: '備考' },
+    { key: 'image_url', label: '画像' },
     { key: 'item_count', label: '備品数', sortable: true },
     { key: 'is_disposed', label: '状態', sortable: true },
     { key: 'created_at', label: '登録日', sortable: true },
@@ -132,13 +98,8 @@ export function ContainersList() {
   ]
   const columnStorageKey = 'containersListColumns'
   const defaultColumnKeys = allColumnDefs.map(col => col.key).filter(key => key !== 'actions')
-  const [visibleColumnKeys, setVisibleColumnKeys] = useState<string[]>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem(columnStorageKey)
-      if (saved) return JSON.parse(saved)
-    }
-    return defaultColumnKeys
-  })
+  const [visibleColumnKeys, setVisibleColumnKeys] = useState(() =>
+    savedColumns(columnStorageKey, defaultColumnKeys))
 
   const handleToggleColumn = (key: string) => {
     let next: string[]
@@ -151,29 +112,26 @@ export function ContainersList() {
     localStorage.setItem(columnStorageKey, JSON.stringify(next))
   }
 
-  // Always show actions column
-  const columns: ColumnDef<ContainerWithItemCount>[] = useMemo(() => {
-    return allColumnDefs.filter(
-      col => col.key === 'actions' || visibleColumnKeys.includes(col.key as string)
-    )
-  }, [visibleColumnKeys])
+  const columns = [...visibleColumnKeys, 'actions'].flatMap(key =>
+    allColumnDefs.filter(col => col.key === key))
 
   const { data: containersData, isLoading, error } = useContainers({
-    search: searchQuery,
-    include_disposed: filters.status === 'disposed' || (!filters.status && true),
-    location: filters.location,
+    include_disposed: true,
     sort_by: sortDescriptor.column as string,
     sort_order: sortDescriptor.direction === 'ascending' ? 'asc' : 'desc',
   })
-  let containers = containersData?.containers || []
+  const allContainers = containersData?.containers ?? []
 
   // Apply client-side filters
-  containers = containers.filter(c => {
+  const term = searchQuery.trim().toLowerCase()
+  const containers = allContainers.filter(c => {
+    if (term && ![c.id, c.name, c.location, c.description].some(v => v?.toLowerCase().includes(term))) return false
+    if (filters.location && c.location !== filters.location) return false
     // Name filter
     if (filters.name && !c.name.toLowerCase().includes(filters.name.toLowerCase())) return false
 
     // Remarks filter  
-    if (filters.remarks && (!(c as any).remarks || !(c as any).remarks.toLowerCase().includes(filters.remarks.toLowerCase()))) return false
+    if (filters.remarks && !c.description?.toLowerCase().includes(filters.remarks.toLowerCase())) return false
 
     // Status filter
     if (filters.status === 'active' && c.is_disposed) return false
@@ -185,84 +143,28 @@ export function ContainersList() {
     if (minItemCount !== undefined && c.item_count < minItemCount) return false
     if (maxItemCount !== undefined && c.item_count > maxItemCount) return false
 
-    // Date filters
-    if (filters.created_at_from) {
-      const createdDate = new Date(c.created_at)
-      const filterDate = new Date(filters.created_at_from)
-      if (createdDate < filterDate) return false
-    }
-    if (filters.created_at_to) {
-      const createdDate = new Date(c.created_at)
-      const filterDate = new Date(filters.created_at_to)
-      filterDate.setHours(23, 59, 59, 999) // End of day
-      if (createdDate > filterDate) return false
-    }
-    if (filters.updated_at_from) {
-      const updatedDate = new Date(c.updated_at)
-      const filterDate = new Date(filters.updated_at_from)
-      if (updatedDate < filterDate) return false
-    }
-    if (filters.updated_at_to) {
-      const updatedDate = new Date(c.updated_at)
-      const filterDate = new Date(filters.updated_at_to)
-      filterDate.setHours(23, 59, 59, 999) // End of day
-      if (updatedDate > filterDate) return false
-    }
-
-    return true
+    return inDateRange(c.created_at, filters.created_at_from, filters.created_at_to)
+      && inDateRange(c.updated_at, filters.updated_at_from, filters.updated_at_to)
   })
 
-  // Get unique values for filter dropdown
-  const uniqueValues = useMemo(() => {
-    const locations = new Set<string>()
-    containersData?.containers?.forEach(c => {
-      if (c.location) {
-        locations.add(c.location)
-      }
-    })
-    return {
-      locations: Array.from(locations).sort(),
-    }
-  }, [containersData])
-
+  const uniqueValues = { locations: [...new Set(allContainers.map(c => c.location).filter(Boolean))].sort() }
   const updateContainerMutation = useUpdateContainer()
   const createContainerMutation = useCreateContainer()
-  // const bulkDeleteMutation = useBulkDeleteContainers()
-  // const bulkUpdateDisposedMutation = useBulkUpdateContainersDisposedStatus()
+  const bulkUpdate = useBulkUpdateContainersDisposedStatus()
+  const ids = visibleIds(containers, selectedKeys)
+  useEffect(() => {
+    setSelectedKeys(new Set())
+  }, [params])
 
   const handleUpdateContainer = (id: string, data: Partial<ContainerWithItemCount>) => {
     updateContainerMutation.mutate({ id, data })
   }
 
-  // const handleCreateContainer = async ({ name }: { name: string; label_id?: string }) => {
-  //   await createContainerMutation.mutateAsync({ id: '', name, location: 'Default Location' })
-  // }
+  const handleBulkUpdate = (is_disposed: boolean) => {
+    bulkUpdate.mutate({ ids, is_disposed }, { onSuccess: () => setSelectedKeys(new Set()) })
+  }
 
-  // const handleBulkDelete = () => {
-  //   if (selectedKeys !== 'all') {
-  //     const ids = Array.from(selectedKeys) as string[]
-  //     bulkDeleteMutation.mutate({ ids })
-  //   }
-  //   setSelectedKeys(new Set())
-  // }
-
-  // const handleBulkDispose = () => {
-  //   if (selectedKeys !== 'all') {
-  //     const ids = Array.from(selectedKeys) as string[]
-  //     bulkUpdateDisposedMutation.mutate({ ids, is_disposed: true })
-  //   }
-  //   setSelectedKeys(new Set())
-  // }
-
-  // const handleBulkUndispose = () => {
-  //   if (selectedKeys !== 'all') {
-  //     const ids = Array.from(selectedKeys) as string[]
-  //     bulkUpdateDisposedMutation.mutate({ ids, is_disposed: false })
-  //   }
-  //   setSelectedKeys(new Set())
-  // }
-
-  const renderCell = useCallback((container: ContainerWithItemCount, columnKey: React.Key) => {
+  const renderCell = (container: ContainerWithItemCount, columnKey: React.Key) => {
     const cellValue = container[columnKey as keyof ContainerWithItemCount]
 
     switch (columnKey) {
@@ -280,7 +182,7 @@ export function ContainersList() {
         )
       case 'location':
         return (
-          <EditableAutocompleteCell
+          <EditableCell
             value={container.location}
             onSave={(newValue) => handleUpdateContainer(container.id, { location: newValue })}
             suggestions={uniqueValues.locations}
@@ -288,7 +190,7 @@ export function ContainersList() {
             <Chip size="sm" variant="flat" color="default">
               {container.location}
             </Chip>
-          </EditableAutocompleteCell>
+          </EditableCell>
         )
       case 'item_count':
         return (
@@ -298,33 +200,27 @@ export function ContainersList() {
         )
       case 'is_disposed':
         return (
-          <Chip
-            size="sm"
-            color={container.is_disposed ? 'danger' : 'success'}
-            variant="flat"
-          >
+          <span className={container.is_disposed ? 'hd-badge' : 'hd-badge hd-available'}>
             {container.is_disposed ? '廃棄済み' : '使用中'}
-          </Chip>
+          </span>
         )
-      case 'remarks':
+      case 'description':
         return (
           <EditableCell
-            value={(container as any).remarks || ''}
-            onSave={(newValue) => handleUpdateContainer(container.id, { remarks: newValue } as any)}
+            value={container.description || ''}
+            onSave={(newValue) => handleUpdateContainer(container.id, { description: newValue })}
           >
-            <span className="text-sm">{(container as any).remarks || '-'}</span>
+            <span className="text-sm">{container.description || '-'}</span>
           </EditableCell>
         )
       case 'image_url':
         if (!container.image_url) return '-'
         return (
           <div className="flex items-center">
-            <img
+            <InventoryImage expandable thumbnail
               src={container.image_url}
-              alt="Container"
+              alt={container.name}
               className="w-10 h-10 object-cover rounded border cursor-pointer hover:opacity-80 transition-opacity"
-              onClick={() => window.open(container.image_url, '_blank')}
-              title="クリックで拡大表示"
             />
           </div>
         )
@@ -344,11 +240,11 @@ export function ContainersList() {
         return `${uYyyy}/${uMm}/${uDd}`
       case 'actions':
         return (
-          <div className="flex gap-1 justify-end">
-            <Button as={Link} to={`/containers/${container.id}`} isIconOnly size="sm" variant="light" title="詳細">
+          <div className="hd-row-actions">
+            <Button as={Link} state={origin} to={`/containers/${encodeURIComponent(container.id)}`} isIconOnly size="sm" variant="light" title="詳細">
               <Eye size={16} />
             </Button>
-            <Button as={Link} to={`/containers/${container.id}/edit`} isIconOnly size="sm" variant="light" title="編集">
+            <Button as={Link} state={origin} to={`/containers/${encodeURIComponent(container.id)}/edit`} isIconOnly size="sm" variant="light" title="編集">
               <Edit size={16} />
             </Button>
             {container.is_disposed ? (
@@ -358,7 +254,7 @@ export function ContainersList() {
                 variant="light"
                 color="success"
                 title="復元"
-                onClick={() => handleUpdateContainer(container.id, { is_disposed: false })}
+                onPress={() => handleUpdateContainer(container.id, { is_disposed: false })}
               >
                 <RotateCcw size={16} />
               </Button>
@@ -369,7 +265,10 @@ export function ContainersList() {
                 variant="light"
                 color="danger"
                 title="廃棄"
-                onClick={() => handleUpdateContainer(container.id, { is_disposed: true })}
+                onPress={() => confirm({
+                  action: '廃棄', subject: `「${container.name}」（${container.id}）`,
+                  onConfirm: () => handleUpdateContainer(container.id, { is_disposed: true }),
+                })}
               >
                 <Trash2 size={16} />
               </Button>
@@ -379,41 +278,49 @@ export function ContainersList() {
       default:
         return <div>{cellValue as any}</div>
     }
-  }, [])
+  }
 
-  const renderCard = useCallback((container: ContainerWithItemCount) => (
+  const renderCard = (container: ContainerWithItemCount) => (
     <div className="flex flex-col gap-2">
-      <div className="font-bold text-lg">{container.name}</div>
+      <Link className="font-semibold text-base" state={origin} to={`/containers/${encodeURIComponent(container.id)}`}>{container.name}</Link>
       <div className="text-sm text-default-500">{container.location}</div>
-      <div>{renderCell(container, 'is_disposed')}</div>
+      <div className="flex gap-2">{renderCell(container, 'is_disposed')}{renderCell(container, 'item_count')}</div>
+      {container.description && <p className="text-sm">{container.description}</p>}
       <div className="flex justify-end">
         {renderCell(container, 'actions')}
       </div>
     </div>
-  ), [renderCell])
+  )
 
-  // (moved to above for persistence logic)
 
   if (error) return <div>コンテナの読み込み中にエラーが発生しました。</div>
 
   return (
-    <div className="container mx-auto p-4">
-      <h1 className="text-3xl font-bold mb-6">コンテナ管理</h1>
+    <div className="hd-list">
+      <ListHeading title="コンテナ管理" count={isLoading ? undefined : containers.length}
+        action="コンテナ作成" to="/containers/new" />
+      <StatusFilter<'active' | 'disposed'> options={{ active: '使用中', disposed: '廃棄済み' }}
+        value={status === 'active' || status === 'disposed' ? status : undefined}
+        onChange={status => update({ status }, false)} />
+      {(bulkUpdate.error || updateContainerMutation.error) && (
+        <p role="alert" className="text-danger mb-3">コンテナを更新できませんでした。入力内容を確認してください。</p>
+      )}
 
-      <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-4 gap-4">
+      <div className="hd-tools">
         <Input
           isClearable
-          className="w-full lg:max-w-md"
-          placeholder="名称・場所で検索..."
-          startContent={<Search />}
+          className="min-w-0"
+          aria-label="コンテナ検索"
+          placeholder="ID・名称・場所・備考で検索..."
+          startContent={<Search size={17} />}
           value={searchQuery}
           onClear={() => setSearchQuery('')}
           onValueChange={setSearchQuery}
         />
-        <div className="flex items-center gap-2">
+        <div className="contents">
           <AdvancedContainerFilters
-            filters={filters}
-            onFiltersChange={setFilters}
+            filters={{ ...filters, status: undefined }}
+            onFiltersChange={next => update(Object.fromEntries(fields.map(key => [key, next[key]])))}
             uniqueValues={uniqueValues}
           />
           <Popover placement="bottom-end" shouldCloseOnScroll={false}>
@@ -421,20 +328,21 @@ export function ContainersList() {
               <Button
                 size="sm"
                 variant="bordered"
-                aria-label="カラム設定"
+                className="hidden lg:inline-flex"
+                aria-label="表示列"
                 startContent={<Settings size={16} />}
               >
-                カラム設定
+                表示列
               </Button>
             </PopoverTrigger>
             <PopoverContent className="p-0">
-              <div className="p-4 w-80 bg-content1 text-foreground">
-                <h2 className="text-lg font-bold mb-2">カラム設定</h2>
+              <div className="p-4 w-80 max-w-[94vw] bg-content1 text-foreground">
+                <h2 className="text-lg font-bold mb-2">表示列</h2>
                 <DndContext
                   sensors={sensors}
                   collisionDetection={closestCenter}
                   onDragEnd={({ active, over }) => {
-                    if (active.id !== over?.id) {
+                    if (over && active.id !== over.id) {
                       const oldIndex = visibleColumnKeys.indexOf(active.id as string)
                       const newIndex = visibleColumnKeys.indexOf(over?.id as string)
                       const newOrder = arrayMove(visibleColumnKeys, oldIndex, newIndex)
@@ -486,7 +394,10 @@ export function ContainersList() {
         </div>
       </div>
 
-      <div className="bg-content1 border border-default-200 rounded-lg shadow-md p-2 mb-4">
+      <div className="lg:hidden mb-4">
+        <MobileSort columns={allColumnDefs} value={sortDescriptor} onChange={setSortDescriptor} />
+      </div>
+      <div className="hd-table-panel">
         <EnhancedList<ContainerWithItemCount>
           items={containers}
           columns={columns}
@@ -497,12 +408,12 @@ export function ContainersList() {
           renderCard={renderCard}
           emptyContent="コンテナが見つかりません"
           selectionMode="multiple"
-          selectedKeys={selectedKeys}
-          onSelectionChange={setSelectedKeys}
+          selectedKeys={new Set(ids)}
+          onSelectionChange={keys => setSelectedKeys(new Set(visibleIds(containers, keys)))}
         />
       </div>
 
-      <div className="bg-content1 border border-default-200 rounded-lg shadow-md p-2 mb-4">
+      <div className="hd-inline">
         <ContainerInlineCreatorRow
           locationSuggestions={uniqueValues.locations}
           onSave={async ({ id, name, location }) => {
@@ -511,11 +422,17 @@ export function ContainersList() {
         />
       </div>
 
+      {ids.length > 0 && <div aria-hidden="true" className="h-24" />}
       <ContainerBulkActionBar
-        selectedCount={selectedKeys === 'all' ? (containersData as any)?.total || 0 : selectedKeys.size}
+        selectedCount={ids.length}
+        onSelectPage={ids.length < containers.length
+          ? () => setSelectedKeys(new Set(containers.map(row => row.id))) : undefined}
+        isPending={bulkUpdate.isPending}
         onClearSelection={() => setSelectedKeys(new Set([]))}
-        onDispose={() => console.log('dispose')}
-        onUndispose={() => console.log('undispose')}
+        onDispose={() => confirm({
+          action: '一括廃棄', subject: `選択したコンテナ ${ids.length} 件`, onConfirm: () => handleBulkUpdate(true),
+        })}
+        onUndispose={() => handleBulkUpdate(false)}
       />
     </div>
   )
@@ -529,70 +446,28 @@ function ContainerInlineCreatorRow({
   locationSuggestions: string[],
   onSave: (value: { id: string; name: string; location: string }) => Promise<void>
 }) {
-  const [isCreating, setIsCreating] = useState(false)
   const [id, setId] = useState('')
   const [name, setName] = useState('')
   const [location, setLocation] = useState('')
-  const [isSaving, setIsSaving] = useState(false)
 
-  const handleSave = async () => {
-    if (name.trim() && location.trim()) {
-      setIsSaving(true)
-      try {
-        await onSave({
-          id: id.trim() || '',
-          name: name.trim(),
-          location: location.trim(),
-        })
+  return (
+    <InlineCreateRow
+      title="コンテナを簡単に追加"
+      labelId={id}
+      canSave={!!name.trim() && !!location.trim()}
+      onSave={async () => {
+        await onSave({ id: id.trim(), name: name.trim(), location: location.trim() })
         setId('')
         setName('')
         setLocation('')
-        setIsCreating(false)
-      } catch (error) {
-        console.error('Error saving container:', error)
-      } finally {
-        setIsSaving(false)
-      }
-    }
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSave()
-    } else if (e.key === 'Escape') {
-      setId('')
-      setName('')
-      setLocation('')
-      setIsCreating(false)
-    }
-  }
-
-  if (isCreating) {
-    return (
-      <div className="flex gap-2 p-2 flex-wrap">
-        <div className="w-32">
-          <Input
-            aria-label="Container ID"
-            placeholder="ID"
-            value={id}
-            onValueChange={setId}
-            onKeyDown={handleKeyDown}
-            size="sm"
-            isDisabled={isSaving}
-          />
-        </div>
-        <Input
-          autoFocus
-          aria-label="New container name"
-          placeholder="名称"
-          value={name}
-          onValueChange={setName}
-          onKeyDown={handleKeyDown}
-          size="sm"
-          className="flex-grow"
-          isDisabled={isSaving}
-        />
-        <div className="w-48">
+      }}
+    >
+      {isSaving => (
+        <>
+          <Input autoFocus isRequired label="コンテナ名" aria-label="コンテナ名" size="sm"
+            value={name} onValueChange={setName} isDisabled={isSaving} />
+          <Input label="ラベルID（空欄で自動発行）" aria-label="コンテナID" size="sm"
+            value={id} onValueChange={setId} isDisabled={isSaving} />
           <SingleLocationInput
             label="場所"
             placeholder="場所を入力または選択"
@@ -600,33 +475,12 @@ function ContainerInlineCreatorRow({
             onChange={setLocation}
             suggestions={locationSuggestions}
             size="sm"
+            isRequired
             isDisabled={isSaving}
           />
-        </div>
-        <Button
-          size="sm"
-          color="primary"
-          onPress={handleSave}
-          isLoading={isSaving}
-          isDisabled={!name.trim() || !location.trim()}
-        >
-          Save
-        </Button>
-      </div>
-    )
-  }
-
-  return (
-    <Button
-      variant="light"
-      color="default"
-      className="w-full justify-start p-2"
-      startContent={<Plus size={16} />}
-      type="button"
-      onClick={() => setIsCreating(true)}
-    >
-      新規コンテナ作成...
-    </Button>
+        </>
+      )}
+    </InlineCreateRow>
   )
 }
 

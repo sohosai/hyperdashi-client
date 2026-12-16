@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { Autocomplete, AutocompleteItem } from '@heroui/react'
+import React, { useId } from 'react'
+import { Input } from '@heroui/react'
 
 interface SingleLocationInputProps {
   label: string
@@ -35,42 +35,30 @@ export const SingleLocationInput: React.FC<SingleLocationInputProps> = ({
   size = 'md',
   isDisabled = false,
 }) => {
-  const [inputValue, setInputValue] = useState(value || '')
+  const listId = useId()
 
-  const handleInputChange = (newValue: string) => {
-    setInputValue(newValue)
-    onChange(newValue)
-  }
-
-  const handleSelectionChange = (key: React.Key | null) => {
-    if (key) {
-      const selectedValue = key.toString()
-      setInputValue(selectedValue)
-      onChange(selectedValue)
-    }
-  }
-
+  // Suggestions must never replace free text when the user tabs to the next field.
   return (
-    <Autocomplete
-      label={label}
-      placeholder={placeholder}
-      value={value}
-      inputValue={inputValue}
-      onInputChange={handleInputChange}
-      onSelectionChange={handleSelectionChange}
-      description={description}
-      isReadOnly={isReadOnly}
-      allowsCustomValue
-      className="w-full"
-      variant="bordered"
-      isInvalid={isInvalid}
-      errorMessage={errorMessage}
-      isRequired={isRequired}
-      size={size}
-      isDisabled={isDisabled}
-      defaultItems={suggestions.map(s => ({ value: s, label: s }))}
-    >
-      {(item) => <AutocompleteItem key={item.value}>{item.label}</AutocompleteItem>}
-    </Autocomplete>
+    <>
+      <Input
+        label={label}
+        placeholder={placeholder}
+        value={value}
+        onValueChange={onChange}
+        list={listId}
+        description={description}
+        isReadOnly={isReadOnly}
+        className="w-full"
+        variant="bordered"
+        isInvalid={isInvalid}
+        errorMessage={errorMessage}
+        isRequired={isRequired}
+        size={size}
+        isDisabled={isDisabled}
+      />
+      <datalist id={listId}>
+        {suggestions.map(location => <option key={location} value={location} />)}
+      </datalist>
+    </>
   )
 }

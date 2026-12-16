@@ -11,9 +11,16 @@ export interface GlobalIdCheckResponse {
   duplicates: DuplicateItem[]
 }
 
+export function duplicateLabelMessage(duplicates: DuplicateItem[]) {
+  const names = duplicates.map(item =>
+    `${item.item_type === 'container' ? 'コンテナ' : '備品'}「${item.name}」`
+  )
+  return `このIDは既に使用されています（${names.join('、')}）`
+}
+
 export const idCheckService = {
   async checkGlobalId(id: string): Promise<GlobalIdCheckResponse> {
-    const response = await api.get<GlobalIdCheckResponse>(`/ids/check/${id}`)
+    const response = await api.get<GlobalIdCheckResponse>(`/ids/check/${encodeURIComponent(id)}`)
     return response.data
   }
 }

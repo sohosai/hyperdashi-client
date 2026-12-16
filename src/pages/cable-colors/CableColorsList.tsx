@@ -20,7 +20,7 @@ import {
   Input,
   Chip,
 } from '@heroui/react'
-import { Plus, Edit, Trash2, Palette, Hash } from 'lucide-react'
+import { Plus, Edit, Trash2, Hash } from 'lucide-react'
 import { useCableColors, useCreateCableColor, useUpdateCableColor, useDeleteCableColor } from '@/hooks/useCableColors'
 import { CableColor } from '@/types'
 import { useForm } from 'react-hook-form'
@@ -63,29 +63,35 @@ export function CableColorsList() {
   const watchedHexCode = watch('hex_code')
 
   const openCreateForm = () => {
+    createMutation.reset()
+    updateMutation.reset()
     setEditingColor(null)
     reset({ name: '', hex_code: '#000000' })
     onFormOpen()
   }
 
   const openEditForm = (color: CableColor) => {
+    createMutation.reset()
+    updateMutation.reset()
     setEditingColor(color)
-    setValue('name', color.name)
-    setValue('hex_code', color.hex_code)
+    reset({ name: color.name, hex_code: color.hex_code || '#000000' })
     onFormOpen()
   }
 
   const openDeleteConfirm = (color: CableColor) => {
+    deleteMutation.reset()
     setDeletingColor(color)
     onDeleteOpen()
   }
 
   const onSubmit = async (data: CableColorFormData) => {
     try {
+      data = { ...data, name: data.name.trim() }
       if (editingColor) {
         await updateMutation.mutateAsync({ id: editingColor.id, data })
       } else {
         await createMutation.mutateAsync(data)
+        setPage(1)
       }
       onFormOpenChange()
       reset()
@@ -98,6 +104,7 @@ export function CableColorsList() {
     if (deletingColor) {
       try {
         await deleteMutation.mutateAsync(deletingColor.id)
+        if (colors.length === 1 && page > 1) setPage(page - 1)
         onDeleteOpenChange()
         setDeletingColor(null)
       } catch (error) {
@@ -124,9 +131,9 @@ export function CableColorsList() {
   }
 
   return (
-    <div>
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-        <h1 className="text-2xl sm:text-3xl font-bold">ケーブル色管理</h1>
+    <div className="hd-master">
+      <div className="hd-title">
+        <div><h1>ケーブル色管理</h1><span className="hd-sub">{data?.total}件</span></div>
         <Button
           color="primary"
           startContent={<Plus size={20} />}
@@ -140,7 +147,7 @@ export function CableColorsList() {
 
       <Card>
         <CardBody className="p-0 overflow-x-auto">
-          <Table
+          <Table className="hd-grid"
             aria-label="ケーブル色一覧"
             bottomContent={
               totalPages > 1 && (
@@ -148,7 +155,6 @@ export function CableColorsList() {
                   <Pagination
                     isCompact
                     showControls
-                    showShadow
                     color="primary"
                     page={page}
                     total={totalPages}
@@ -162,7 +168,7 @@ export function CableColorsList() {
               <TableColumn className="text-xs sm:text-sm">色見本</TableColumn>
               <TableColumn className="text-xs sm:text-sm">色名</TableColumn>
               <TableColumn className="text-xs sm:text-sm">カラーコード</TableColumn>
-              <TableColumn className="text-xs sm:text-sm">作成日</TableColumn>
+              <TableColumn className="hd-created">作成日</TableColumn>
               <TableColumn align="center" className="text-xs sm:text-sm">操作</TableColumn>
             </TableHeader>
             <TableBody
@@ -176,10 +182,9 @@ export function CableColorsList() {
                   <TableCell className="text-xs sm:text-sm">
                     <div className="flex items-center gap-2">
                       <div
-                        className="w-8 h-8 rounded border-2 border-default-300"
+                        className="w-9 h-7 rounded-md border border-default-300"
                         style={{ backgroundColor: color.hex_code }}
                       />
-                      <Palette size={16} className="text-default-400" />
                     </div>
                   </TableCell>
                   <TableCell className="text-xs sm:text-sm">
@@ -201,7 +206,7 @@ export function CableColorsList() {
                         isIconOnly
                         size="sm"
                         variant="light"
-                        title="編集"
+                        title="編集" aria-label={color.name + 'を編集'}
                         onPress={() => openEditForm(color)}
                       >
                         <Edit size={16} />
@@ -211,7 +216,7 @@ export function CableColorsList() {
                         size="sm"
                         variant="light"
                         color="danger"
-                        title="削除"
+                        title="削除" aria-label={color.name + 'を削除'}
                         onPress={() => openDeleteConfirm(color)}
                       >
                         <Trash2 size={16} />
@@ -234,10 +239,14 @@ export function CableColorsList() {
                 {editingColor ? 'ケーブル色編集' : '新規ケーブル色登録'}
               </ModalHeader>
               <ModalBody>
+                {(createMutation.error || updateMutation.error) && (
+                  <p role="alert" className="text-danger">ケーブル色の保存に失敗しました。色名の重複や入力内容を確認してください。</p>
+                )}
                 <div className="space-y-4">
                   <Input
                     {...register('name', {
                       required: '色名は必須です',
+                      validate: value => !!value.trim() || '色名は必須です',
                       maxLength: { value: 50, message: '色名は50文字以内で入力してください' }
                     })}
                     label="色名"
@@ -258,7 +267,8 @@ export function CableColorsList() {
                         <input
                           id="color-picker-input"
                           type="color"
-                          value={watchedHexCode}
+                          aria-label="色を選択"
+                          value={/^#[0-9a-f]{6}$/i.test(watchedHexCode) ? watchedHexCode : '#000000'}
                           onChange={(e) => setValue('hex_code', e.target.value)}
                           className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                         />
@@ -272,6 +282,7 @@ export function CableColorsList() {
                             message: 'カラーコードは#から始まる6桁の16進数で入力してください'
                           }
                         })}
+                        value={watchedHexCode}
                         label="カラーコード"
                         placeholder="#000000"
                         errorMessage={errors.hex_code?.message}
@@ -315,7 +326,7 @@ export function CableColorsList() {
                 </p>
                 <div className="flex items-center gap-3 p-3 bg-content2 rounded-lg">
                   <div
-                    className="w-8 h-8 rounded border-2 border-default-300"
+                    className="w-9 h-7 rounded-md border border-default-300"
                     style={{ backgroundColor: deletingColor?.hex_code }}
                   />
                   <span className="text-sm">{deletingColor?.hex_code}</span>
@@ -323,6 +334,7 @@ export function CableColorsList() {
                 <p className="text-sm text-default-500">
                   この操作は取り消すことができません。
                 </p>
+                {deleteMutation.error && <p role="alert" className="text-danger">ケーブル色の削除に失敗しました。</p>}
               </ModalBody>
               <ModalFooter>
                 <Button variant="light" onPress={onClose}>

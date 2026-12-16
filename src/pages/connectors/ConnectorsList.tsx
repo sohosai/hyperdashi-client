@@ -1,338 +1,196 @@
 import { useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
-  Button,
-  Card,
-  CardBody,
-  Input,
-  Modal,
-  ModalBody,
-  ModalContent,
-  ModalFooter,
-  ModalHeader,
-  Pagination,
-  Spinner,
-  Table,
-  TableBody,
-  TableCell,
-  TableColumn,
-  TableHeader,
-  TableRow,
-  Textarea,
-  useDisclosure,
+  Button, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader, Pagination, Textarea,
 } from '@heroui/react'
-import { useForm } from 'react-hook-form'
-import { Pencil, Plug, Plus, Trash2 } from 'lucide-react'
+import { ArrowRight, Pencil, Plug, Plus, Search, Trash2, X } from 'lucide-react'
+import { ConnectorIcon } from '@/components/ui/ConnectorIcon'
 import {
-  useConnectors,
-  useCreateConnector,
-  useDeleteConnector,
-  useUpdateConnector,
+  useAllConnectors, useCreateConnector, useDeleteConnector, useUpdateConnector,
 } from '@/hooks/useConnectors'
-import { Connector } from '@/types'
+import { connectorKey, connectorMatches } from '@/utils/connectors'
+import type { Connector } from '@/types'
+import './connectors.css'
 
-type ConnectorFormData = {
-  name: string
-  description: string
+type Action = { kind: 'create' } | { kind: 'edit' | 'delete'; port: Connector }
+const perPage = 20
+const byName = new Intl.Collator('ja', { numeric: true, sensitivity: 'base' })
+
+function results(ports: Connector[], search: string, newest: boolean) {
+  return ports.filter(port => connectorMatches(port, search)).sort((a, b) =>
+    newest ? b.id - a.id : byName.compare(a.name, b.name))
 }
 
 export function ConnectorsList() {
-  const [page, setPage] = useState(1)
-  const [deletingConnector, setDeletingConnector] = useState<Connector | null>(null)
-  const [editingConnector, setEditingConnector] = useState<Connector | null>(null)
-  const [formError, setFormError] = useState<string | null>(null)
-  const {
-    isOpen: isDeleteOpen,
-    onOpen: onDeleteOpen,
-    onOpenChange: onDeleteOpenChange,
-  } = useDisclosure()
-  const {
-    isOpen: isFormOpen,
-    onOpen: onFormOpen,
-    onClose: onFormClose,
-    onOpenChange: onFormOpenChange,
-  } = useDisclosure()
+  const [params, setParams] = useSearchParams()
+  const query = params.get('q') ?? ''
+  const newest = params.get('sort') === 'new'
+  const [action, setAction] = useState<Action>()
+  const { data, isLoading, isError, refetch } = useAllConnectors()
+  const ports = data?.data ?? []
+  const filtered = results(ports, query, newest)
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage))
+  const page = Math.max(1, Math.min(totalPages, Math.floor(Number(params.get('page'))) || 1))
+  const start = (page - 1) * perPage
 
-  const { data, isLoading, error } = useConnectors({ page, per_page: 20 })
-  const createMutation = useCreateConnector()
-  const updateMutation = useUpdateConnector()
-  const deleteMutation = useDeleteConnector()
-
-  const {
-    register,
-    handleSubmit,
-    reset,
-    formState: { errors },
-  } = useForm<ConnectorFormData>({
-    defaultValues: {
-      name: '',
-      description: '',
-    },
-  })
-
-  const connectors = data?.data ?? []
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / 20))
-
-  const openDeleteConfirm = (connector: Connector) => {
-    setDeletingConnector(connector)
-    onDeleteOpen()
+  function change(search: string, recent: boolean, nextPage = 1) {
+    const next = new URLSearchParams()
+    if (search) next.set('q', search)
+    if (recent) next.set('sort', 'new')
+    if (nextPage > 1) next.set('page', String(nextPage))
+    setParams(next, { replace: true })
   }
 
-  const openCreateForm = () => {
-    setEditingConnector(null)
-    reset({ name: '', description: '' })
-    setFormError(null)
-    onFormOpen()
-  }
-
-  const openEditForm = (connector: Connector) => {
-    setEditingConnector(connector)
-    reset({
-      name: connector.name,
-      description: connector.description ?? '',
-    })
-    setFormError(null)
-    onFormOpen()
-  }
-
-  const handleSave = async (formData: ConnectorFormData) => {
-    try {
-      setFormError(null)
-      const payload = {
-        name: formData.name.trim(),
-        description: formData.description.trim(),
-      }
-
-      if (editingConnector) {
-        await updateMutation.mutateAsync({ id: editingConnector.id, data: payload })
-      } else {
-        await createMutation.mutateAsync({
-          ...payload,
-          description: payload.description || undefined,
-        })
-        setPage(1)
-      }
-
-      onFormClose()
-      setEditingConnector(null)
-      reset()
-    } catch (saveError) {
-      const fallbackMessage = editingConnector
-        ? '接続端子の更新に失敗しました'
-        : '接続端子の登録に失敗しました'
-      setFormError((saveError as { message?: string })?.message ?? fallbackMessage)
-    }
-  }
-
-  const handleDelete = async () => {
-    if (!deletingConnector) return
-
-    try {
-      await deleteMutation.mutateAsync(deletingConnector.id)
-      if (connectors.length === 1 && page > 1) {
-        setPage(page - 1)
-      }
-      setDeletingConnector(null)
-      onDeleteOpenChange()
-    } catch (deleteError) {
-      console.error('Error deleting connector:', deleteError)
-    }
-  }
-
-  if (error) {
-    return (
-      <div>
-        <h1 className="mb-6 text-2xl font-bold sm:text-3xl">接続端子管理</h1>
-        <Card>
-          <CardBody>
-            <p className="text-center text-danger">
-              エラーが発生しました: {(error as { message?: string })?.message ?? '不明なエラー'}
-            </p>
-          </CardBody>
-        </Card>
-      </div>
-    )
+  function showSaved(saved: Connector) {
+    const search = connectorMatches(saved, query) ? query : ''
+    const updated = [...ports.filter(port => port.id !== saved.id), saved]
+    const index = results(updated, search, newest).findIndex(port => port.id === saved.id)
+    change(search, newest, Math.floor(index / perPage) + 1)
   }
 
   return (
-    <div>
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <Plug className="text-primary" size={28} />
-          <div>
-            <h1 className="text-2xl font-bold sm:text-3xl">接続端子管理</h1>
-            <p className="mt-1 text-sm text-default-500">
-              備品登録時に候補として表示する接続端子を管理します。端子名と説明を登録できます。
-            </p>
-          </div>
-        </div>
-        <Button color="primary" startContent={<Plus size={18} />} onPress={openCreateForm}>
-          接続端子を登録
-        </Button>
+    <div className="hd-catalog">
+      <div className="hd-title">
+        <div><h1>接続端子管理</h1>{data && <span className="hd-sub">{data.total}件</span>}</div>
+        <button className="hd-btn hd-add" disabled={!data} onClick={() => setAction({ kind: 'create' })}>
+          <Plus size={16} />端子を登録
+        </button>
       </div>
-
-      <Card>
-        <CardBody className="overflow-x-auto p-0">
-          <Table
-            aria-label="接続端子一覧"
-            bottomContent={
-              totalPages > 1 ? (
-                <div className="flex w-full justify-center">
-                  <Pagination
-                    isCompact
-                    showControls
-                    showShadow
-                    color="primary"
-                    page={page}
-                    total={totalPages}
-                    onChange={setPage}
-                  />
-                </div>
-              ) : null
-            }
-          >
-            <TableHeader>
-              <TableColumn>端子名</TableColumn>
-              <TableColumn>説明</TableColumn>
-              <TableColumn>作成日</TableColumn>
-              <TableColumn align="center">操作</TableColumn>
-            </TableHeader>
-            <TableBody
-              items={connectors}
-              isLoading={isLoading}
-              loadingContent={<Spinner label="読み込み中..." />}
-              emptyContent="登録された接続端子がありません"
-            >
-              {(connector) => (
-                <TableRow
-                  key={connector.id}
-                  className="transition-colors duration-150 hover:bg-default-100/70"
-                >
-                  <TableCell>
-                    <div className="flex items-center gap-2">
-                      <Plug className="text-default-400" size={16} />
-                      <span className="font-medium">{connector.name}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-sm text-default-500">
-                      {connector.description || '—'}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <span className="text-sm text-default-500">
-                      {new Date(connector.created_at).toLocaleDateString('ja-JP')}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex justify-center gap-1">
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        variant="light"
-                        color="primary"
-                        title={`${connector.name}を編集`}
-                        aria-label={`${connector.name}を編集`}
-                        onPress={() => openEditForm(connector)}
-                      >
-                        <Pencil size={16} />
-                      </Button>
-                      <Button
-                        isIconOnly
-                        size="sm"
-                        variant="light"
-                        color="danger"
-                        title={`${connector.name}を削除`}
-                        aria-label={`${connector.name}を削除`}
-                        onPress={() => openDeleteConfirm(connector)}
-                      >
-                        <Trash2 size={16} />
-                      </Button>
-                    </div>
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </CardBody>
-      </Card>
-
-      <Modal isOpen={isFormOpen} onOpenChange={onFormOpenChange}>
-        <ModalContent>
-          {(onClose) => (
-            <form onSubmit={handleSubmit(handleSave)}>
-              <ModalHeader>{editingConnector ? '接続端子を編集' : '接続端子を登録'}</ModalHeader>
-              <ModalBody>
-                <div className="space-y-4">
-                  <Input
-                    {...register('name', {
-                      required: '端子名は必須です',
-                      maxLength: { value: 100, message: '端子名は100文字以内で入力してください' },
-                    })}
-                    label="端子名"
-                    placeholder="例: HDMI"
-                    errorMessage={errors.name?.message}
-                    isInvalid={!!errors.name}
-                    isRequired
-                  />
-                  <Textarea
-                    {...register('description', {
-                      maxLength: { value: 500, message: '説明は500文字以内で入力してください' },
-                    })}
-                    label="説明"
-                    placeholder="必要に応じて入力してください"
-                    errorMessage={errors.description?.message}
-                    isInvalid={!!errors.description}
-                  />
-                  {formError && <p className="text-sm text-danger">{formError}</p>}
-                </div>
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="light" onPress={onClose}>
-                  キャンセル
-                </Button>
-                <Button
-                  color="primary"
-                  type="submit"
-                  isLoading={createMutation.isPending || updateMutation.isPending}
-                >
-                  {editingConnector ? '保存' : '登録'}
-                </Button>
-              </ModalFooter>
-            </form>
-          )}
-        </ModalContent>
-      </Modal>
-
-      <Modal isOpen={isDeleteOpen} onOpenChange={onDeleteOpenChange}>
-        <ModalContent>
-          {(onClose) => (
-            <>
-              <ModalHeader>接続端子の削除確認</ModalHeader>
-              <ModalBody>
-                <p>
-                  「<strong>{deletingConnector?.name}</strong>」を接続端子マスターから削除しますか？
-                </p>
-                <p className="text-sm text-default-500">
-                  備品登録時の候補から削除されます。既存の備品に保存済みの端子名は変更されません。
-                </p>
-                <p className="text-sm text-danger">この操作は取り消すことができません。</p>
-              </ModalBody>
-              <ModalFooter>
-                <Button variant="light" onPress={onClose}>
-                  キャンセル
-                </Button>
-                <Button
-                  color="danger"
-                  onPress={handleDelete}
-                  isLoading={deleteMutation.isPending}
-                >
-                  削除する
-                </Button>
-              </ModalFooter>
-            </>
-          )}
-        </ModalContent>
-      </Modal>
+      <div className="hd-catalog-tools">
+        <div className="hd-port-search">
+          <Search size={17} />
+          <input type="search" aria-label="接続端子を検索" placeholder="端子名・説明で検索" value={query}
+            onChange={event => change(event.target.value, newest)} />
+          {query && <button aria-label="検索をクリア" onClick={() => change('', newest)}><X size={16} /></button>}
+        </div>
+        <div className="hd-segments" role="group" aria-label="接続端子の並べ替え">
+          <button aria-pressed={!newest} onClick={() => change(query, false)}>名前順</button>
+          <button aria-pressed={newest} onClick={() => change(query, true)}>新しい順</button>
+        </div>
+        <span role="status" className={query || isLoading ? "hd-caption hd-search-count" : "hd-caption"}>
+          {isLoading ? '読み込み中…' : isError ? '' : query ? filtered.length + '件一致' : '備品の「接続・配線情報」で選べる端子です。'}
+        </span>
+      </div>
+      {isError && <section className="hd-panel hd-empty" role="alert">
+        接続端子を取得できませんでした。
+        <button className="hd-btn" onClick={() => refetch()}>再読み込み</button>
+      </section>}
+      {!isLoading && !isError && filtered.length === 0 && (
+        <div className="hd-panel hd-empty">
+          <Plug size={26} />
+          {query ? '条件に合う端子がありません' : '登録されている端子はありません'}
+          {query && <button className="hd-btn" onClick={() => change('', newest)}>検索をクリア</button>}
+        </div>
+      )}
+      <ul className="hd-catalog-list" aria-label="接続端子一覧">
+        {filtered.slice(start, start + perPage).map(port => (
+          <li className="hd-panel" key={port.id}>
+            <div className="hd-port-info">
+              <ConnectorIcon name={port.name} />
+              <div>
+                <h2>{port.name}</h2>
+                {port.description && <p>{port.description}</p>}
+              </div>
+            </div>
+            <div className="hd-port-actions">
+              <Link aria-label={port.name + 'の備品を検索'}
+                to={'/items?' + new URLSearchParams({ connection_names: port.name })}>
+                備品を検索 <ArrowRight size={14} />
+              </Link>
+              <button aria-label={port.name + 'を編集'} title="編集" onClick={() => setAction({ kind: 'edit', port })}>
+                <Pencil size={16} />
+              </button>
+              <button aria-label={port.name + 'を削除'} title="削除" onClick={() => setAction({ kind: 'delete', port })}>
+                <Trash2 size={16} />
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {totalPages > 1 && (
+        <div className="hd-pagination">
+          <span className="hd-caption">{filtered.length}件中 {start + 1}–{Math.min(start + perPage, filtered.length)}件</span>
+          <Pagination isCompact showControls aria-label="接続端子のページ" page={page} total={totalPages}
+            onChange={next => { change(query, newest, next); window.scrollTo({ top: 0 }) }} />
+        </div>
+      )}
+      {action && <ConnectorDialog action={action} ports={ports} onClose={() => setAction(undefined)}
+        onSave={showSaved} onDelete={() => change(query, newest, filtered.length === start + 1 ? page - 1 : page)} />}
     </div>
+  )
+}
+
+function ConnectorDialog({ action, ports, onClose, onSave, onDelete }: {
+  action: Action
+  ports: Connector[]
+  onClose: () => void
+  onSave: (port: Connector) => void
+  onDelete: () => void
+}) {
+  const port = action.kind === 'create' ? undefined : action.port
+  const removing = action.kind === 'delete'
+  const [name, setName] = useState(port?.name ?? '')
+  const [description, setDescription] = useState(port?.description ?? '')
+  const [error, setError] = useState('')
+  const create = useCreateConnector()
+  const update = useUpdateConnector()
+  const remove = useDeleteConnector()
+  const pending = create.isPending || update.isPending || remove.isPending
+  const duplicate = ports.find(p => p.id !== port?.id && connectorKey(p.name) === connectorKey(name))
+  const invalid = !name.trim() || duplicate || name.trim().length > 100 || description.length > 500
+  const verb = removing ? '削除' : port ? '編集' : '登録'
+  const renamed = port && name.trim() !== port.name
+
+  async function submit() {
+    if (pending || (!removing && invalid)) return
+    setError('')
+    try {
+      if (action.kind === 'delete') {
+        await remove.mutateAsync(action.port.id)
+        onDelete()
+      } else {
+        const payload = { name: name.trim(), description: description.trim() }
+        onSave(port
+          ? await update.mutateAsync({ id: port.id, data: payload })
+          : await create.mutateAsync(payload))
+      }
+      onClose()
+    } catch {
+      setError(`接続端子を${verb}できませんでした。もう一度お試しください。`)
+    }
+  }
+
+  return (
+    <Modal isOpen onClose={onClose} isDismissable={!pending} isKeyboardDismissDisabled={pending}
+      hideCloseButton={pending} placement="center" scrollBehavior="inside">
+      <ModalContent>
+        <form className="hd-port-dialog" onSubmit={e => { e.preventDefault(); void submit() }}>
+          <ModalHeader>接続端子を{verb}</ModalHeader>
+          <ModalBody>
+            {removing ? <div className="hd-port-info">
+              <ConnectorIcon name={name} /><strong>{name}</strong>
+            </div> : <>
+              <Input label="端子名" name="name" autoFocus isRequired placeholder="例：HDMI" maxLength={100}
+                value={name} onValueChange={setName} isDisabled={pending}
+                isInvalid={!!duplicate || (!!name && !name.trim())}
+                errorMessage={duplicate ? `「${duplicate.name}」は登録済みです。` : '端子名を入力してください。'} />
+              <Textarea label="説明" name="description" placeholder="識別の手がかりや補足" maxLength={500}
+                value={description} onValueChange={setDescription} isDisabled={pending} />
+            </>}
+            {port && <span className="hd-caption">登録日　{new Date(port.created_at).toLocaleDateString('ja-JP')}</span>}
+            {(removing || renamed) && <p className="text-sm">
+              {removing ? 'この端子を共通候補から削除しますか？' : '共通候補の名前を変更します。'}
+              既存の備品に保存した端子名は変わりません。
+            </p>}
+            {error && <p role="alert" className="text-sm text-danger">{error}</p>}
+          </ModalBody>
+          <ModalFooter>
+            <Button type="button" variant="flat" isDisabled={pending} onPress={onClose}>キャンセル</Button>
+            <Button color={removing ? 'danger' : 'primary'} type="submit" isLoading={pending}
+              isDisabled={!removing && !!invalid}>{removing ? '削除する' : port ? '保存' : '登録'}</Button>
+          </ModalFooter>
+        </form>
+      </ModalContent>
+    </Modal>
   )
 }

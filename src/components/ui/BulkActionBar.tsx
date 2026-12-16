@@ -1,9 +1,12 @@
 import { Button, Select, SelectItem } from '@heroui/react'
-import { Trash2, X, RotateCcw, Package } from 'lucide-react'
+import { Trash2, X, RotateCcw } from 'lucide-react'
 import { Container } from '@/types'
 
 interface BulkActionBarProps {
   selectedCount: number;
+  onSelectPage?: () => void;
+  includesLoan: boolean;
+  isPending: boolean;
   onClearSelection: () => void;
   onDispose: () => void;
   onUndispose: () => void;
@@ -13,6 +16,9 @@ interface BulkActionBarProps {
 
 export function BulkActionBar({
   selectedCount,
+  onSelectPage,
+  includesLoan,
+  isPending,
   onClearSelection,
   onDispose,
   onUndispose,
@@ -24,76 +30,50 @@ export function BulkActionBar({
   }
 
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50">
-      <div className="bg-primary-50 dark:bg-primary-900/30 border-2 border-primary-300 dark:border-primary-700 rounded-xl shadow-xl p-4 flex items-center gap-4 max-w-screen-xl overflow-x-auto animate-in slide-in-from-bottom duration-200">
-        {/* Selection count badge */}
-        <div className="bg-primary-500 text-white px-3 py-1 rounded-full text-sm font-bold whitespace-nowrap">
-          {selectedCount}件選択中
-        </div>
-
-        {/* Divider */}
-        <div className="h-8 w-px bg-gray-300 dark:bg-gray-600" />
-
-        <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="flat"
-            color="danger"
-            startContent={<Trash2 size={16} />}
-            onPress={onDispose}
-            className="font-medium"
-          >
+    <div className="hd-bulk fixed bottom-3 left-1/2 -translate-x-1/2 z-50 w-[94vw] max-w-sm sm:w-max sm:max-w-[96vw]">
+      <div className="rounded-xl p-2 flex flex-wrap sm:flex-nowrap items-center gap-2">
+        <span className="flex-1 text-sm font-semibold whitespace-nowrap px-2">{selectedCount}件選択中</span>
+        {onSelectPage && (
+          <button className="hd-select-page" disabled={isPending} aria-label="表示中の備品をすべて選択"
+            onClick={onSelectPage}>表示中を全選択</button>
+        )}
+        <Button
+          isIconOnly size="sm" variant="light" aria-label="選択を解除"
+          className="sm:order-last"
+          isDisabled={isPending}
+          onPress={onClearSelection}
+        >
+          <X size={16} />
+        </Button>
+        <div className="flex gap-2 w-full sm:w-auto">
+          <Button size="sm" variant="flat" color="danger" className="flex-1"
+            startContent={<Trash2 size={16} />} isDisabled={isPending || includesLoan}
+            title={includesLoan ? '貸出中の備品は返却後に廃棄できます' : undefined} onPress={onDispose}>
             一括廃棄
           </Button>
-
-          <Button
-            size="sm"
-            variant="flat"
-            color="success"
-            startContent={<RotateCcw size={16} />}
-            onPress={onUndispose}
-            className="font-medium"
-          >
+          <Button size="sm" variant="flat" color="success" className="flex-1"
+            startContent={<RotateCcw size={16} />} isDisabled={isPending} onPress={onUndispose}>
             一括復元
           </Button>
-
-          {/* Divider */}
-          <div className="h-8 w-px bg-gray-300 dark:bg-gray-600 mx-1" />
-
-          <div className="flex items-center gap-2">
-            <Package size={16} className="text-gray-500 dark:text-gray-400" />
-            <Select
-              placeholder="コンテナに移動..."
-              size="sm"
-              className="min-w-[180px]"
-              aria-label="コンテナ選択"
-              onSelectionChange={(keys) => {
-                const containerId = Array.from(keys)[0] as string
-                if (containerId) {
-                  onMoveToContainer(containerId)
-                }
-              }}
-            >
-              {containers.map((container) => (
-                <SelectItem key={container.id}>
-                  {container.name} - {container.location || '場所未設定'}
-                </SelectItem>
-              ))}
-            </Select>
-          </div>
         </div>
-
-        {/* Close button */}
-        <Button
-          isIconOnly
+        <Select
+          placeholder="コンテナに移動..."
           size="sm"
-          variant="light"
-          onPress={onClearSelection}
-          aria-label="選択を解除"
-          className="ml-2"
+          className="w-full sm:w-48"
+          aria-label="コンテナ選択"
+          isDisabled={isPending}
+          selectedKeys={[]}
+          onSelectionChange={keys => {
+            const containerId = Array.from(keys)[0]
+            if (containerId) onMoveToContainer(String(containerId))
+          }}
         >
-          <X size={18} />
-        </Button>
+          {containers.map(container => (
+            <SelectItem key={container.id} textValue={container.name}>
+              {container.name} - {container.location || '場所未設定'}
+            </SelectItem>
+          ))}
+        </Select>
       </div>
     </div>
   )

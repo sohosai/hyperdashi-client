@@ -1,7 +1,6 @@
 import React from 'react';
-import { Card, CardBody, Checkbox } from '@heroui/react';
-import { Selection } from '@heroui/react';
-import { motion } from 'framer-motion';
+import { Card, CardBody, Checkbox, type Selection } from '@heroui/react';
+
 
 interface CardViewProps<T extends { id: string }> {
   items: T[];
@@ -31,56 +30,33 @@ export function CardView<T extends { id: string }>({
   };
 
   if (isLoading) {
-    return <div>Loading...</div>;
+    return <div>読み込み中...</div>;
   }
 
   if (items.length === 0) {
     return <div className="text-center p-4">{emptyContent}</div>;
   }
 
-  const containerVariants = {
-    hidden: { opacity: 0 },
-    visible: {
-      opacity: 1,
-      transition: {
-        staggerChildren: 0.1,
-      },
-    },
-  };
-
-  const itemVariants = {
-    hidden: { y: 20, opacity: 0 },
-    visible: {
-      y: 0,
-      opacity: 1,
-    },
-  };
-
   return (
-    <motion.div
-      className="grid grid-cols-1 sm:grid-cols-2 gap-4"
-      variants={containerVariants}
-      initial="hidden"
-      animate="visible"
-    >
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 hd-cards">
       {items.map((item) => (
-        <motion.div key={item.id} variants={itemVariants}>
+        <div key={item.id} className="min-w-0">
           <Card shadow="sm">
             <CardBody className="p-4">
               <div className="flex items-start gap-4">
                 <Checkbox
                   isSelected={selectedKeys === 'all' || selectedKeys.has(item.id)}
                   onValueChange={(isSelected) => handleSelectionChange(item, isSelected)}
-                  aria-label={`Select item ${item.id}`}
+                  aria-label={`選択 ${item.id}`}
                 />
-                <div className="flex-grow">
+                <div className="flex-grow min-w-0 break-words">
                   {renderCard(item)}
                 </div>
               </div>
             </CardBody>
           </Card>
-        </motion.div>
+        </div>
       ))}
-    </motion.div>
+    </div>
   );
 }
