@@ -180,7 +180,7 @@ export function ItemForm() {
         name: data.name.trim(),
         label_id: data.label_id.trim(),
         model_number: data.model_number?.trim() || null,
-        remarks: data.remarks?.trim() || null,
+        remarks: data.remarks?.trim() || '',
         purchase_year: data.purchase_year ?? null,
         purchase_amount: data.purchase_amount ?? null,
         durability_years: data.durability_years ?? null,
