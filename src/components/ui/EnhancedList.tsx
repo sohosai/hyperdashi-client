@@ -12,7 +12,7 @@ import {
 import React from 'react'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { CardView } from './CardView'
-import { motion } from 'framer-motion'
+
 
 // This will be expanded later
 export interface ColumnDef<T> {
@@ -49,7 +49,7 @@ export function EnhancedList<T extends { id: string }>({
   onSelectionChange,
   renderCard,
 }: EnhancedListProps<T>) {
-  const isMobile = useMediaQuery('(max-width: 768px)');
+  const isMobile = useMediaQuery('(max-width: 1023px)');
 
   if (isMobile && renderCard) {
     return (
@@ -67,6 +67,7 @@ export function EnhancedList<T extends { id: string }>({
   return (
     <Table
       aria-label="Enhanced List"
+      className="hd-grid overflow-x-auto"
       removeWrapper
       sortDescriptor={sortDescriptor}
       onSortChange={onSortChange}
@@ -76,7 +77,8 @@ export function EnhancedList<T extends { id: string }>({
       selectionBehavior="toggle"
       classNames={{
         th: "sticky top-0 z-10 text-xs sm:text-sm",
-        td: "text-xs sm:text-sm",
+        td: "px-2 text-xs sm:text-sm max-w-xs break-words",
+        table: "min-w-[940px]",
       }}
     >
       <TableHeader columns={columns}>
@@ -93,20 +95,14 @@ export function EnhancedList<T extends { id: string }>({
       <TableBody
         items={items}
         isLoading={isLoading}
-        loadingContent={<Spinner label="Loading..." />}
+        loadingContent={<Spinner label="読み込み中..." />}
         emptyContent={emptyContent}
       >
         {(item) => (
           <TableRow key={item.id}>
             {(columnKey) => (
               <TableCell>
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.3 }}
-                >
-                  {renderCell(item, columnKey)}
-                </motion.div>
+                {renderCell(item, columnKey)}
               </TableCell>
             )}
           </TableRow>

@@ -1,11 +1,11 @@
-import { useParams, useNavigate } from 'react-router-dom'
+import { useListOrigin } from '@/hooks/useListOrigin'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useForm, Controller } from 'react-hook-form'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   Card,
   CardBody,
-  CardHeader,
   Input,
   Textarea,
   Switch,
@@ -16,11 +16,11 @@ import {
   Spinner,
   Snippet,
 } from '@heroui/react'
-import { ArrowLeft, Save, Trash2 } from 'lucide-react'
+import { ArrowLeft, Save, Trash2, ChevronDown, Cable, Receipt, MapPin, Archive } from 'lucide-react'
 import { Item, Tag } from '@/types'
 import { useItem, useCreateItem, useUpdateItem, useDeleteItem, useItemSuggestions, useContainers } from '@/hooks'
 import { useItemTags, useSetItemTags } from '@/hooks/useTags'
-import { idCheckService, DuplicateItem } from '@/services'
+import { useLabelCheck } from '@/hooks/useLabelCheck'
 import { ConnectorInput } from '@/components/ui/ConnectorInput'
 import { CableColorInput } from '@/components/ui/CableColorInput'
 import { ImageUpload } from '@/components/ui/ImageUpload'
@@ -32,6 +32,8 @@ type ItemFormData = Omit<Item, 'id' | 'created_at' | 'updated_at'>
 export function ItemForm() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const origin = useListOrigin('/items')
+  const [previousLocation, setPreviousLocation] = useState('')
   const isEdit = !!id
   const itemId = id || ''
 
@@ -39,7 +41,7 @@ export function ItemForm() {
   const { data: item, isLoading: isLoadingItem, error: itemError } = useItem(itemId)
 
   // Fetch tags for edit mode
-  const { data: itemTags = [] } = useItemTags(itemId)
+  const { data: itemTags, isLoading: loadingTags, error: tagsError } = useItemTags(itemId)
 
   // Fetch suggestions for array fields
   const { data: locationSuggestions = [] } = useItemSuggestions('storage_location')
@@ -53,18 +55,6 @@ export function ItemForm() {
   const { data: containersData } = useContainers()
   const containers = containersData?.containers || []
 
-  // Debug logs (development only)
-  if (import.meta.env.VITE_DEV_MODE === 'true') {
-    console.log('ItemForm Debug:', {
-      id,
-      itemId,
-      isEdit,
-      item,
-      isLoadingItem,
-      itemError
-    })
-  }
-
   // Mutations
   const createItemMutation = useCreateItem()
   const updateItemMutation = useUpdateItem()
@@ -74,14 +64,12 @@ export function ItemForm() {
   // Error state
   const [submitError, setSubmitError] = useState<string | null>(null)
 
-  // Duplicate warning state
-  const [isDuplicateId, setIsDuplicateId] = useState(false)
-  const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false)
-  // const [duplicateFoundIn, setDuplicateFoundIn] = useState<string[]>([])
-  const [duplicateItems, setDuplicateItems] = useState<DuplicateItem[]>([])
-
-  // Tag state
-  const [selectedTags, setSelectedTags] = useState<Tag[]>([])
+  const wiring = useRef<HTMLDetailsElement>(null)
+  const [connectorDraft, setConnectorDraft] = useState('')
+  const [isUploading, setIsUploading] = useState(false)
+  // A tag write can fail after the item has already been created.
+  const [createdItem, setCreatedItem] = useState<Item>()
+  const [editedTags, setEditedTags] = useState<Tag[] | null>(null)
 
   const {
     register,
@@ -123,63 +111,9 @@ export function ItemForm() {
     )
   }, [formValues.name, itemNameOptions])
 
-  // Debug: Watch form values (development only)
-  if (import.meta.env.VITE_DEV_MODE === 'true') {
-    console.log('Form values:', formValues)
-  }
-
-  // リアルタイム重複チェック
-  useEffect(() => {
-    const checkDuplicate = async () => {
-      if (!formValues.label_id?.trim()) {
-        setIsDuplicateId(false)
-        setIsCheckingDuplicate(false)
-        // setDuplicateFoundIn([])
-        setDuplicateItems([])
-        return
-      }
-
-      // 編集時で元のIDと同じ場合はチェックしない
-      if (isEdit && item && formValues.label_id === item.label_id) {
-        setIsDuplicateId(false)
-        setIsCheckingDuplicate(false)
-        // setDuplicateFoundIn([])
-        setDuplicateItems([])
-        return
-      }
-
-      setIsCheckingDuplicate(true)
-
-      try {
-        const response = await idCheckService.checkGlobalId(formValues.label_id)
-        setIsDuplicateId(response.exists)
-        // setDuplicateFoundIn(response.found_in)
-        setDuplicateItems(response.duplicates)
-      } catch (error) {
-        console.error('ラベルID重複チェックエラー:', error)
-        setIsDuplicateId(false)
-        // setDuplicateFoundIn([])
-        setDuplicateItems([])
-      } finally {
-        setIsCheckingDuplicate(false)
-      }
-    }
-
-    const timeoutId = setTimeout(checkDuplicate, 300) // 300ms のデバウンス
-    return () => clearTimeout(timeoutId)
-  }, [formValues.label_id, isEdit, item])
-
-  // 重複メッセージを生成
-  const getDuplicateMessage = () => {
-    if (!isDuplicateId || duplicateItems.length === 0) return undefined
-
-    const itemNames = duplicateItems.map(item => {
-      const typeLabel = item.item_type === 'container' ? 'コンテナ' : '備品'
-      return `${typeLabel}: ${item.name}`
-    })
-
-    return `このIDは既に使用されています - ${itemNames.join(', ')}`
-  }
+  const { isDuplicateId, isCheckingDuplicate, duplicateMessage } = useLabelCheck(
+    formValues.label_id, createdItem?.label_id ?? item?.label_id
+  )
 
   // Reset form with item data when editing
   useEffect(() => {
@@ -212,17 +146,20 @@ export function ItemForm() {
     }
   }, [item, isEdit, setValue])
 
-  // Set tags when data loaded
-  useEffect(() => {
-    if (isEdit && itemTags) {
-      setSelectedTags(itemTags)
-    }
-  }, [itemTags, isEdit])
+  const inContainer = formValues.storage_type === 'container'
+  const switchStorage = (container: boolean) => {
+    if (container === inContainer) return
+    if (container) setPreviousLocation(formValues.storage_location || '')
+    setValue('storage_type', container ? 'container' : 'location')
+    setValue('container_id', '')
+    setValue('storage_location', container ? '' : previousLocation)
+  }
 
   const onSubmit = async (data: ItemFormData) => {
     try {
       setSubmitError(null)
 
+      if (isUploading || isCheckingDuplicate || isDuplicateId || connectorDraft.trim()) return
       // Validate required fields
       if (!data.name?.trim()) {
         setSubmitError('備品名は必須です。')
@@ -239,102 +176,46 @@ export function ItemForm() {
         return
       }
 
-      // Clean and transform data for API
-      const cleanedData = {
-        // Required fields - ensure they are present
-        name: data.name?.trim() || '',
-        label_id: data.label_id?.trim() || '',
-        // Optional string fields
-        model_number: data.model_number?.trim() || undefined,
-        remarks: data.remarks?.trim() === '' ? null : data.remarks?.trim(),
-        // Numeric fields - only include if they have valid values
-        ...(data.purchase_year && !isNaN(Number(data.purchase_year)) && { purchase_year: Number(data.purchase_year) }),
-        ...(data.purchase_amount && !isNaN(Number(data.purchase_amount)) && { purchase_amount: Number(data.purchase_amount) }),
-        ...(data.durability_years && !isNaN(Number(data.durability_years)) && { durability_years: Number(data.durability_years) }),
-        // Boolean fields - provide defaults
+      const payload = {
+        name: data.name.trim(),
+        label_id: data.label_id.trim(),
+        model_number: data.model_number?.trim() || null,
+        remarks: data.remarks?.trim() || null,
+        purchase_year: data.purchase_year ?? null,
+        purchase_amount: data.purchase_amount ?? null,
+        durability_years: data.durability_years ?? null,
         is_depreciation_target: Boolean(data.is_depreciation_target),
         is_disposed: Boolean(data.is_disposed),
-        // QR code type - ensure valid value
         qr_code_type: data.qr_code_type || 'none',
-        // Array fields - ensure they are arrays
-        connection_names: Array.isArray(data.connection_names) ? data.connection_names.filter(Boolean) : [],
-        cable_color_pattern: Array.isArray(data.cable_color_pattern) ? data.cable_color_pattern.filter(Boolean) : [],
-        storage_location: data.storage_location?.trim() || undefined,
-        // Image URL - only include if not empty
-        ...(data.image_url?.trim() && { image_url: data.image_url.trim() }),
-        // Storage type and container ID
+        connection_names: data.connection_names?.filter(Boolean) ?? [],
+        cable_color_pattern: data.cable_color_pattern?.filter(Boolean) ?? [],
+        storage_location: data.storage_location?.trim() || null,
+        image_url: data.image_url?.trim() || null,
         storage_type: data.storage_type || 'location',
-        container_id: data.storage_type === 'container' ? data.container_id?.trim() || undefined : undefined,
+        container_id: data.storage_type === 'container' ? data.container_id?.trim() : null,
       }
 
-      // Debug logging
-      if (import.meta.env.VITE_DEV_MODE === 'true') {
-        console.log('Original form data:', data)
-        console.log('Cleaned data for API:', cleanedData)
-      }
+      const targetId = itemId || createdItem?.id
+      const savedItem = targetId
+        ? await updateItemMutation.mutateAsync({ id: targetId, data: payload })
+        : await createItemMutation.mutateAsync(payload)
 
-      let targetItemId = itemId
-
-      if (isEdit && itemId) {
-        await updateItemMutation.mutateAsync({ id: itemId, data: cleanedData })
-      } else {
-        // For creation, only send non-undefined fields
-        const createData = Object.fromEntries(
-          Object.entries(cleanedData).filter(([_, value]) => value !== undefined)
-        )
-
-        const newItem = await createItemMutation.mutateAsync(createData as Omit<Item, 'id' | 'created_at' | 'updated_at'>)
-        targetItemId = newItem.id
-      }
-
-      // Save tags - handle errors separately to distinguish from item save failures
-      if (targetItemId) {
+      // Never replace existing tags with an empty array when loading them failed.
+      if (editedTags !== null) {
         try {
           await setItemTagsMutation.mutateAsync({
-            itemId: targetItemId,
-            tagIds: selectedTags.map(t => t.id)
+            itemId: savedItem.id,
+            tagIds: editedTags.map(tag => tag.id),
           })
-        } catch (tagError: any) {
-          console.error('Tag save failed:', tagError)
-          // Item was saved successfully, but tag saving failed
-          // Still navigate to items list but show a warning
-          setSubmitError('アイテムは保存されましたが、タグの保存に失敗しました。')
-          // Reset duplicate warning state
-          setIsDuplicateId(false)
-          setIsCheckingDuplicate(false)
-          setDuplicateItems([])
-          navigate('/items')
+        } catch {
+          if (!isEdit) setCreatedItem(savedItem)
+          setSubmitError('備品は保存されましたが、タグの保存に失敗しました。再度保存してください。')
           return
         }
       }
-
-      // Reset duplicate warning state on success
-      setIsDuplicateId(false)
-      setIsCheckingDuplicate(false)
-      // setDuplicateFoundIn([])
-      setDuplicateItems([])
-      navigate('/items')
-    } catch (error: any) {
-      console.error('Item save error:', error)
-
-      let errorMessage = 'アイテムの保存に失敗しました。'
-
-      if (error?.response?.status === 400) {
-        errorMessage = 'リクエストデータに問題があります。入力内容を確認してください。'
-        if (error.response?.data?.message) {
-          errorMessage += ` (${error.response.data.message})`
-        }
-      } else if (error?.response?.status === 404) {
-        errorMessage = '指定された備品が見つかりません。'
-      } else if (error?.response?.status === 500) {
-        errorMessage = 'サーバーエラーが発生しました。管理者に連絡してください。'
-      } else if (error?.message?.includes('Network Error')) {
-        errorMessage = 'ネットワーク接続を確認してください。'
-      } else if (error instanceof Error) {
-        errorMessage = error.message
-      }
-
-      setSubmitError(errorMessage)
+      navigate(origin, { replace: true })
+    } catch (error) {
+      setSubmitError((error as Error).message || '備品の保存に失敗しました。')
     }
   }
 
@@ -343,7 +224,7 @@ export function ItemForm() {
     if (confirm(`備品「${item?.name || itemId}」を本当に削除しますか？この操作は元に戻せません。`)) {
       try {
         await deleteItemMutation.mutateAsync(itemId)
-        navigate('/items')
+        navigate(origin, { replace: true })
       } catch (error: any) {
         console.error('Item deletion failed:', error)
         setSubmitError(error.message || '削除に失敗しました。')
@@ -368,7 +249,7 @@ export function ItemForm() {
           variant="light"
           startContent={<ArrowLeft size={20} />}
           className="mb-4"
-          onPress={() => navigate('/items')}
+          onPress={() => navigate(origin, { replace: true })}
         >
           一覧に戻る
         </Button>
@@ -391,7 +272,7 @@ export function ItemForm() {
           variant="light"
           startContent={<ArrowLeft size={20} />}
           className="mb-4"
-          onPress={() => navigate('/items')}
+          onPress={() => navigate(origin, { replace: true })}
         >
           一覧に戻る
         </Button>
@@ -407,26 +288,19 @@ export function ItemForm() {
   }
 
   return (
-    <div>
-      <div className="flex items-center gap-4 mb-6">
-        <Button
-          variant="light"
-          startContent={<ArrowLeft size={20} />}
-          onPress={() => navigate(-1)}
-        >
-          一覧に戻る
-        </Button>
-        <h1 className="text-2xl sm:text-3xl font-bold">
-          {isEdit ? '備品編集' : '備品登録'}
-        </h1>
+    <div className="hd-form hd-item-form">
+      <div className="hd-form-title">
+        <Link className="hd-link" to={origin}><ArrowLeft size={16} />一覧に戻る</Link>
+        <h1>{isEdit ? '備品編集' : '備品登録'}</h1>
       </div>
-
-      <form onSubmit={handleSubmit(onSubmit)}>
-        <Card>
-          <CardHeader>
-            <h2 className="text-lg sm:text-xl font-semibold">基本情報</h2>
-          </CardHeader>
-          <CardBody>
+      <form onSubmit={handleSubmit(onSubmit)} onInvalidCapture={event => {
+        const field = event.target as HTMLElement
+        const section = field.closest('details')
+        if (section) section.open = true
+      }}>
+        <div className="hd-form-columns">
+          <section className="hd-panel hd-field-panel">
+            <h2>基本情報</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Controller
                 name="name"
@@ -447,7 +321,7 @@ export function ItemForm() {
                     errorMessage={errors.name?.message}
                     isInvalid={!!errors.name}
                     isRequired
-                    description="登録済みの備品名から選択、または新しい名前を入力できます"
+                    description="候補から選択するか、新しい名前を入力できます"
                   >
                     {(option) => (
                       <AutocompleteItem key={option.name} textValue={option.name}>
@@ -461,7 +335,7 @@ export function ItemForm() {
                 {...register('label_id', { required: 'ラベルIDは必須です' })}
                 label="ラベルID"
                 placeholder="例: 0X12"
-                errorMessage={errors.label_id?.message || getDuplicateMessage()}
+                errorMessage={errors.label_id?.message || duplicateMessage}
                 isInvalid={!!errors.label_id || isDuplicateId}
                 color={isDuplicateId && !errors.label_id ? "danger" : "default"}
                 isRequired
@@ -474,49 +348,10 @@ export function ItemForm() {
                 value={formValues.model_number || ''}
               />
 
-              <div className="sm:col-span-2">
-                <TagInput
-                  selectedTags={selectedTags}
-                  onChange={setSelectedTags}
-                  placeholder="タグを追加..."
-                />
-              </div>
-
-              <Input
-                {...register('purchase_year', {
-                  valueAsNumber: true,
-                  setValueAs: (value) => value === '' ? undefined : Number(value)
-                })}
-                type="number"
-                label="購入年"
-                placeholder="例: 2023"
-                value={formValues.purchase_year?.toString() || ''}
-              />
-              <Input
-                {...register('purchase_amount', {
-                  valueAsNumber: true,
-                  setValueAs: (value) => value === '' ? undefined : Number(value)
-                })}
-                type="number"
-                label="購入金額"
-                placeholder="例: 150000"
-                startContent={<span className="text-default-400 text-sm">¥</span>}
-                value={formValues.purchase_amount?.toString() || ''}
-              />
-              <Input
-                {...register('durability_years', {
-                  valueAsNumber: true,
-                  setValueAs: (value) => value === '' ? undefined : Number(value)
-                })}
-                type="number"
-                label="耐用年数"
-                placeholder="例: 5"
-                endContent={<span className="text-default-400 text-sm">年</span>}
-                value={formValues.durability_years?.toString() || ''}
-              />
               <Select
-                label="QRコードタイプ"
+                label="ラベルの種類"
                 placeholder="選択してください"
+                disallowEmptySelection
                 selectionMode="single"
                 selectedKeys={formValues.qr_code_type ? new Set([formValues.qr_code_type]) : new Set()}
                 onSelectionChange={(keys) => {
@@ -529,6 +364,55 @@ export function ItemForm() {
                 <SelectItem key="qr">QRコード</SelectItem>
                 <SelectItem key="barcode">バーコード</SelectItem>
               </Select>
+              <div className="sm:col-span-2">
+                {tagsError ? (
+                  <p role="alert" className="text-danger text-sm">タグの取得に失敗しました。既存のタグはそのまま保持されます。</p>
+                ) : loadingTags ? <Spinner label="タグを読み込み中..." /> : (
+                  <TagInput
+                    selectedTags={editedTags ?? itemTags ?? []}
+                    onChange={setEditedTags}
+                    placeholder="タグを追加..."
+                  />
+                )}
+              </div>
+            </div>
+            <div className="mt-4">
+              <Textarea
+                {...register('remarks')}
+                label="備考"
+                placeholder="備品に関する追加情報を入力してください"
+                minRows={2}
+                value={formValues.remarks || ''}
+              />
+            </div>
+          </section>
+
+          <div className="hd-aside-fields">
+            <section className="hd-panel hd-field-panel">
+              <h2>保管先</h2>
+              <div className="hd-segments" role="group" aria-label="保管方法">
+                <button type="button" aria-pressed={!inContainer} onClick={() => switchStorage(false)}>
+                  <MapPin size={16} />場所を指定
+                </button>
+                <button type="button" aria-pressed={inContainer} onClick={() => switchStorage(true)}>
+                  <Archive size={16} />コンテナ
+                </button>
+              </div>
+              {inContainer && (
+                <Select label="コンテナ" placeholder="コンテナを選択" isRequired disallowEmptySelection
+                  selectedKeys={formValues.container_id ? [formValues.container_id] : []}
+                  onSelectionChange={keys => {
+                    const id = String(Array.from(keys)[0] || '')
+                    setValue('container_id', id)
+                    setValue('storage_location', containers.find(box => box.id === id)?.location || '')
+                  }}>
+                  {containers.map(box => (
+                    <SelectItem key={box.id} textValue={box.name}>
+                      {box.name}・{box.location || '場所未設定'}
+                    </SelectItem>
+                  ))}
+                </Select>
+              )}
               <Controller
                 name="storage_location"
                 control={control}
@@ -544,198 +428,146 @@ export function ItemForm() {
                   />
                 )}
               />
-
-              {/* Storage Type Toggle */}
-              <div className="sm:col-span-2">
-                <div className="flex flex-col gap-2">
-                  <label className="text-sm font-medium text-default-600">保管方法</label>
-                  <Switch
-                    isSelected={formValues.storage_type === 'container'}
-                    onValueChange={(isSelected) => {
-                      const value = isSelected ? 'container' : 'location'
-                      setValue('storage_type', value)
-                      // Reset container_id when switching to location storage
-                      if (value === 'location') {
-                        setValue('container_id', '')
-                        // Clear auto-filled location when switching back to location storage
-                        setValue('storage_location', '')
-                      }
+            </section>
+            <section className="hd-panel hd-field-panel">
+              <Controller
+                name="image_url"
+                control={control}
+                render={({ field }) => (
+                  <ImageUpload
+                    onUploadingChange={setIsUploading}
+                    currentImageUrl={formValues.image_url || undefined}
+                    onImageChange={(imageUrl) => {
+                      field.onChange(imageUrl || '')
+                      setValue('image_url', imageUrl || '')
                     }}
-                    color="primary"
-                    size="sm"
-                  >
-                    <span className="text-sm">
-                      {formValues.storage_type === 'container' ? 'コンテナに入っている' : '場所で保管'}
-                    </span>
-                  </Switch>
-                </div>
-              </div>
+                  />
+                )}
+              />
+            </section>
+          </div>
 
-              {/* Container Selection - only show when storage_type is 'container' */}
-              {formValues.storage_type === 'container' && (
-                <div className="sm:col-span-2">
-                  <Select
-                    label="コンテナ"
-                    placeholder="コンテナを選択"
-                    selectionMode="single"
-                    selectedKeys={formValues.container_id ? new Set([formValues.container_id]) : new Set()}
-                    onSelectionChange={(keys) => {
-                      const selectedKeys = Array.from(keys)
-                      const value = selectedKeys[0] as string || ''
-
-                      if (import.meta.env.VITE_DEV_MODE === 'true') {
-                        console.log('Container selection changed:', { keys, selectedKeys, value, containers })
-                      }
-
-                      setValue('container_id', value)
-
-                      // コンテナ選択時に場所を自動設定
-                      if (value) {
-                        const selectedContainer = containers.find(c => c.id === value)
-                        if (selectedContainer) {
-                          setValue('storage_location', selectedContainer.location)
-                          if (import.meta.env.VITE_DEV_MODE === 'true') {
-                            console.log('Auto-setting location:', selectedContainer.location)
-                          }
-                        }
-                      } else {
-                        // コンテナが選択解除された場合は場所もクリア
-                        setValue('storage_location', '')
-                      }
-                    }}
-                    isRequired={formValues.storage_type === 'container'}
-                  >
-                    {containers.map((container) => (
-                      <SelectItem
-                        key={container.id}
-                        textValue={`${container.name} - ${container.location}`}
+          <div className="hd-optional">
+            <details className="hd-panel" open={isEdit && !!(item?.purchase_year || item?.purchase_amount != null || item?.durability_years || item?.is_depreciation_target || item?.is_disposed)}>
+              <summary><Receipt size={18} />購入・償却・廃棄<ChevronDown size={17} /></summary>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <Input
+                  {...register('purchase_year', {
+                    setValueAs: (value) => value == null || value === '' ? undefined : Number(value)
+                  })}
+                  type="number"
+                  min={1900} max={2100}
+                  label="購入年"
+                  placeholder="例: 2023"
+                  value={formValues.purchase_year?.toString() || ''}
+                />
+                <Input
+                  {...register('purchase_amount', {
+                    setValueAs: (value) => value == null || value === '' ? undefined : Number(value)
+                  })}
+                  type="number"
+                  label="購入金額"
+                  placeholder="例: 150000"
+                  startContent={<span className="text-default-400 text-sm">¥</span>}
+                  value={formValues.purchase_amount?.toString() || ''}
+                />
+                <Input
+                  {...register('durability_years', {
+                    setValueAs: (value) => value == null || value === '' ? undefined : Number(value)
+                  })}
+                  type="number"
+                  min={1} max={100}
+                  label="耐用年数"
+                  placeholder="例: 5"
+                  endContent={<span className="text-default-400 text-sm">年</span>}
+                  value={formValues.durability_years?.toString() || ''}
+                />
+                <div className="flex flex-col gap-3">
+                  <Controller
+                    name="is_depreciation_target"
+                    control={control}
+                    render={({ field }) => (
+                      <Switch
+                        isSelected={formValues.is_depreciation_target || false}
+                        onValueChange={(value) => {
+                          field.onChange(value)
+                          setValue('is_depreciation_target', value)
+                        }}
                       >
-                        {container.name} - <span className="text-default-500">{container.location}</span>
-                      </SelectItem>
-                    ))}
-                  </Select>
+                        減価償却対象
+                      </Switch>
+                    )}
+                  />
+                  <Controller
+                    name="is_disposed"
+                    control={control}
+                    render={({ field }) => (
+                      <Switch
+                        isSelected={formValues.is_disposed || false}
+                        isDisabled={item?.is_on_loan && !item.is_disposed}
+                        onValueChange={(value) => {
+                          field.onChange(value)
+                          setValue('is_disposed', value)
+                        }}
+                      >
+                        廃棄済み
+                      </Switch>
+                    )}
+                  />
                 </div>
-              )}
-
-              <div className="flex flex-col gap-4">
+              </div>
+            </details>
+            <details ref={wiring} className="hd-panel" open={isEdit && !!(item?.connection_names?.length || item?.cable_color_pattern?.length)}>
+              <summary onClick={() => {
+                // Let the browser expand the disclosure before measuring it.
+                requestAnimationFrame(() => {
+                  if (wiring.current?.open) wiring.current.scrollIntoView({ block: 'nearest' })
+                })
+              }}>
+                <Cable size={18} />接続・配線情報<ChevronDown size={17} />
+              </summary>
+              <div className="grid grid-cols-1 gap-6">
                 <Controller
-                  name="is_depreciation_target"
+                  name="connection_names"
                   control={control}
                   render={({ field }) => (
-                    <Switch
-                      isSelected={formValues.is_depreciation_target || false}
-                      onValueChange={(value) => {
-                        field.onChange(value)
-                        setValue('is_depreciation_target', value)
-                      }}
-                    >
-                      減価償却対象
-                    </Switch>
+                    <ConnectorInput
+                      label="接続端子"
+                      inputValue={connectorDraft}
+                      onInputChange={setConnectorDraft}
+                      values={field.value ?? []}
+                      onChange={field.onChange}
+                      maxItems={20}
+                    />
                   )}
                 />
+
                 <Controller
-                  name="is_disposed"
+                  name="cable_color_pattern"
                   control={control}
                   render={({ field }) => (
-                    <Switch
-                      isSelected={formValues.is_disposed || false}
-                      onValueChange={(value) => {
-                        field.onChange(value)
-                        setValue('is_disposed', value)
+                    <CableColorInput
+                      label="ケーブル色パターン"
+                      values={formValues.cable_color_pattern || []}
+                      onChange={(values) => {
+                        field.onChange(values)
+                        setValue('cable_color_pattern', values)
                       }}
-                    >
-                      廃棄済み
-                    </Switch>
+                      maxItems={10}
+                      connectionNames={formValues.connection_names || []}
+                      currentItemId={itemId}
+                    />
                   )}
                 />
               </div>
-            </div>
-
-            <div className="mt-4">
-              <Textarea
-                {...register('remarks')}
-                label="備考"
-                placeholder="備品に関する追加情報を入力してください"
-                rows={4}
-                value={formValues.remarks || ''}
-              />
-            </div>
-          </CardBody>
-        </Card>
-
-
-        <Card className="mt-6">
-          <CardHeader>
-            <h2 className="text-lg sm:text-xl font-semibold">接続・配線情報</h2>
-          </CardHeader>
-          <CardBody>
-            <div className="grid grid-cols-1 gap-6">
-              <Controller
-                name="connection_names"
-                control={control}
-                render={({ field }) => (
-                  <ConnectorInput
-                    label="接続端子"
-                    placeholder="例: HDMI、USB-C"
-                    values={formValues.connection_names || []}
-                    onChange={(values) => {
-                      field.onChange(values)
-                      setValue('connection_names', values)
-                    }}
-                    maxItems={20}
-                  />
-                )}
-              />
-
-              <Controller
-                name="cable_color_pattern"
-                control={control}
-                render={({ field }) => (
-                  <CableColorInput
-                    label="ケーブル色パターン"
-                    values={formValues.cable_color_pattern || []}
-                    onChange={(values) => {
-                      field.onChange(values)
-                      setValue('cable_color_pattern', values)
-                    }}
-                    maxItems={10}
-                    connectionNames={formValues.connection_names || []}
-                    currentItemId={itemId}
-                  />
-                )}
-              />
-            </div>
-          </CardBody>
-        </Card>
-
-        <Card className="mt-6">
-          <CardHeader>
-            <h2 className="text-lg sm:text-xl font-semibold">画像</h2>
-          </CardHeader>
-          <CardBody>
-            <Controller
-              name="image_url"
-              control={control}
-              render={({ field }) => (
-                <ImageUpload
-                  currentImageUrl={formValues.image_url || undefined}
-                  onImageChange={(imageUrl) => {
-                    field.onChange(imageUrl || '')
-                    setValue('image_url', imageUrl || '')
-                  }}
-                />
-              )}
-            />
-          </CardBody>
-        </Card>
-
+            </details>
+          </div>
+        </div>
         {(submitError || Object.keys(errors).length > 0) && (
           <Card className="mt-4">
             <CardBody>
               {submitError && (
-                <Snippet color="danger" variant="flat" symbol="⚠️" className="mb-2">
-                  {submitError}
-                </Snippet>
+                <p role="alert" className="text-danger mb-2">{submitError}</p>
               )}
               {Object.keys(errors).length > 0 && (
                 <Snippet color="warning" variant="flat" symbol="⚠️">
@@ -746,7 +578,16 @@ export function ItemForm() {
           </Card>
         )}
 
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mt-6">
+        <div className="hd-form-actions">
+          {connectorDraft.trim() && (
+            <button type="button" className="hd-port-draft" onClick={() => {
+              if (!wiring.current) return
+              wiring.current.open = true
+              const input = wiring.current.querySelector('input')
+              input?.focus()
+              input?.scrollIntoView({ block: 'center' })
+            }}>入力中の端子を追加するか、入力をクリアしてください。</button>
+          )}
           {isEdit && (
             <Button
               color="danger"
@@ -760,13 +601,13 @@ export function ItemForm() {
               削除
             </Button>
           )}
-          <div className="flex flex-col sm:flex-row justify-end gap-4 w-full">
+          <div className="flex">
             <Button
               variant="flat"
               isDisabled={createItemMutation.isPending || updateItemMutation.isPending || setItemTagsMutation.isPending}
               size="sm"
               className="text-xs sm:text-sm order-2 sm:order-1 w-full sm:w-auto"
-              onPress={() => navigate(-1)}
+              onPress={() => navigate(origin)}
             >
               キャンセル
             </Button>
@@ -777,9 +618,9 @@ export function ItemForm() {
               isLoading={createItemMutation.isPending || updateItemMutation.isPending || setItemTagsMutation.isPending}
               size="sm"
               className="text-xs sm:text-sm order-1 sm:order-2 w-full sm:w-auto"
-              isDisabled={!formValues.name?.trim() || !formValues.label_id?.trim() || isCheckingDuplicate}
+              isDisabled={isUploading || !!connectorDraft.trim() || isDuplicateId || !formValues.name?.trim() || !formValues.label_id?.trim() || isCheckingDuplicate}
             >
-              {isEdit ? '更新' : '登録'}
+              {isEdit || createdItem ? '更新' : '登録'}
             </Button>
           </div>
         </div>

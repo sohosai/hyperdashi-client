@@ -1,14 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { loansService } from '@/services'
+import { loansService, type LoanQuery } from '@/services'
 
-export function useLoans(params?: {
-  page?: number
-  per_page?: number
-  search?: string
-  status?: 'active' | 'returned'
-  item_id?: string
-  student_number?: string
-}) {
+export function useLoans(params?: LoanQuery) {
   return useQuery({
     queryKey: ['loans', params],
     queryFn: () => loansService.getAll(params),
@@ -39,8 +32,11 @@ export function useReturnItem() {
   const queryClient = useQueryClient()
   
   return useMutation({
-    mutationFn: ({ id, data }: { id: number; data: { remarks?: string } }) =>
-      loansService.returnItem(id, data),
+    mutationFn: async (target: { id: number } | { itemId: string }) => {
+      const loan = 'id' in target ? target : await loansService.getActiveByItemId(target.itemId)
+      if (!loan) throw new Error('貸出中の記録が見つかりません。')
+      return loansService.returnItem(loan.id, {})
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['loans'] })
       queryClient.invalidateQueries({ queryKey: ['items'] })

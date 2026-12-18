@@ -1,3 +1,4 @@
+import { useListOrigin } from '@/hooks/useListOrigin'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useForm, Controller } from 'react-hook-form'
 import { useEffect, useState } from 'react'
@@ -15,7 +16,7 @@ import {
 import { ArrowLeft, Save, Trash2 } from 'lucide-react'
 import { ContainerWithItemCount } from '@/services'
 import { useContainer, useCreateContainer, useUpdateContainer, useDeleteContainer, useContainers } from '@/hooks'
-import { idCheckService, DuplicateItem } from '@/services'
+import { useLabelCheck } from '@/hooks/useLabelCheck'
 import { ImageUpload } from '@/components/ui/ImageUpload'
 import { SingleLocationInput } from '@/components/ui/SingleLocationInput'
 
@@ -27,6 +28,7 @@ type ContainerFormData = Omit<ContainerWithItemCount, 'created_at' | 'updated_at
 export function ContainerForm() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const origin = useListOrigin('/containers')
   const isEdit = !!id
   const containerId = id || ''
 
@@ -39,9 +41,7 @@ export function ContainerForm() {
   const deleteContainerMutation = useDeleteContainer()
 
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [isDuplicateId, setIsDuplicateId] = useState(false)
-  const [isCheckingDuplicate, setIsCheckingDuplicate] = useState(false)
-  const [duplicateItems, setDuplicateItems] = useState<DuplicateItem[]>([])
+  const [isUploading, setIsUploading] = useState(false)
 
   const {
     register,
@@ -62,63 +62,13 @@ export function ContainerForm() {
   })
 
   const formValues = watch()
-  // const [uploading, setUploading] = useState(false)
-  // const [uploadProgress, setUploadProgress] = useState<number>(0)
+  const { isDuplicateId, isCheckingDuplicate, duplicateMessage } = useLabelCheck(formValues.id, container?.id)
 
   // Get location suggestions from all containers
   const { data: allContainersData } = useContainers()
   const locationSuggestions = Array.from(
-    new Set((allContainersData?.containers || []).map((c: any) => c.location).filter(Boolean))
+    new Set((allContainersData?.containers || []).map(c => c.location).filter(Boolean))
   )
-
-  // リアルタイム重複チェック
-  useEffect(() => {
-    const checkDuplicate = async () => {
-      if (!formValues.id?.trim()) {
-        setIsDuplicateId(false)
-        setIsCheckingDuplicate(false)
-        setDuplicateItems([])
-        return
-      }
-      
-      // 編集時で元のIDと同じ場合はチェックしない
-      if (isEdit && container && formValues.id === container.id) {
-        setIsDuplicateId(false)
-        setIsCheckingDuplicate(false)
-        setDuplicateItems([])
-        return
-      }
-      
-      setIsCheckingDuplicate(true)
-      
-      try {
-        const response = await idCheckService.checkGlobalId(formValues.id)
-        setIsDuplicateId(response.exists)
-        setDuplicateItems(response.duplicates)
-      } catch (error) {
-        console.error('ID重複チェックエラー:', error)
-        setIsDuplicateId(false)
-        setDuplicateItems([])
-      } finally {
-        setIsCheckingDuplicate(false)
-      }
-    }
-    
-    const timeoutId = setTimeout(checkDuplicate, 300) // 300ms のデバウンス
-    return () => clearTimeout(timeoutId)
-  }, [formValues.id, isEdit, container])
-
-  // 重複メッセージを生成
-  const getDuplicateMessage = () => {
-    if (!isDuplicateId || duplicateItems.length === 0) return undefined
-    
-    const itemNames = duplicateItems.map(item => {
-      const typeLabel = item.item_type === 'container' ? 'コンテナ' : '備品'
-      return `${typeLabel}: ${item.name}`
-    })
-    
-    return `このIDは既に使用されています - ${itemNames.join(', ')}`
-  }
 
   useEffect(() => {
     if (isEdit && container) {
@@ -128,6 +78,7 @@ export function ContainerForm() {
       setValue('description', container.description || '')
       setValue('location', container.location || '')
       setValue('is_disposed', !!container.is_disposed)
+      setValue('image_url', container.image_url || '')
     }
   }, [container, isEdit, setValue])
 
@@ -135,28 +86,20 @@ export function ContainerForm() {
     try {
       setSubmitError(null)
       
-      if (isEdit && containerId) {
-        // 編集時はidを含めない（URLパラメータで指定済み）
-        const updateData = {
-          name: data.name.trim(),
-          description: data.description?.trim() || undefined,
-          location: data.location.trim(),
-          image_url: data.image_url?.trim() ? data.image_url.trim() : undefined,
-          is_disposed: data.is_disposed,
-        }
-        await updateContainerMutation.mutateAsync({ id: containerId, data: updateData })
-      } else {
-        // 新規作成時は必ず手動IDを利用
-        const createData = {
-          id: data.id.trim(),
-          name: data.name.trim(),
-          description: data.description?.trim() || undefined,
-          location: data.location.trim(),
-          image_url: data.image_url?.trim() ? data.image_url.trim() : undefined,
-        }
-        await createContainerMutation.mutateAsync(createData)
+      if (isUploading || isCheckingDuplicate || isDuplicateId) return
+      const values = {
+        name: data.name.trim(),
+        description: data.description?.trim() || '',
+        location: data.location.trim(),
+        image_url: data.image_url?.trim() || '',
+        is_disposed: data.is_disposed,
       }
-      navigate('/containers')
+      if (isEdit) {
+        await updateContainerMutation.mutateAsync({ id: containerId, data: values })
+      } else {
+        await createContainerMutation.mutateAsync({ id: data.id.trim(), ...values })
+      }
+      navigate(origin, { replace: true })
     } catch (error: any) {
       setSubmitError(error.message || '保存に失敗しました。')
     }
@@ -168,7 +111,7 @@ export function ContainerForm() {
     if (confirm(`コンテナ「${container?.name || containerId}」を本当に削除しますか？`)) {
       try {
         await deleteContainerMutation.mutateAsync(containerId)
-        navigate('/containers')
+        navigate(origin, { replace: true })
       } catch (error: any) {
         setSubmitError(error.message || '削除に失敗しました。')
       }
@@ -184,11 +127,9 @@ export function ContainerForm() {
   }
 
   return (
-    <div className="container mx-auto p-4 max-w-2xl">
-      <div className="flex items-center gap-4 mb-6">
-        <Button as={Link} to="/containers" variant="light" startContent={<ArrowLeft size={20} />}>
-          一覧に戻る
-        </Button>
+    <div className="hd-form">
+      <div className="hd-form-title">
+        <Link className="hd-link" to={origin}><ArrowLeft size={16} />一覧に戻る</Link>
         <h1 className="text-2xl font-bold">{isEdit ? 'コンテナ編集' : 'コンテナ作成'}</h1>
       </div>
 
@@ -198,11 +139,12 @@ export function ContainerForm() {
             <h2 className="text-xl font-semibold">コンテナ情報</h2>
           </CardHeader>
           <CardBody className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
             <Input
               {...register('id', { required: 'ラベルIDは必須です' })}
               label="ラベルID"
               placeholder="例: C001"
-              errorMessage={errors.id?.message || getDuplicateMessage()}
+              errorMessage={errors.id?.message || duplicateMessage}
               isInvalid={!!errors.id || isDuplicateId}
               color={isDuplicateId && !errors.id ? 'danger' : 'default'}
               value={formValues.id || ''}
@@ -217,6 +159,7 @@ export function ContainerForm() {
               isRequired
               value={formValues.name || ''}
             />
+            </div>
             <Controller
               name="location"
               control={control}
@@ -251,6 +194,7 @@ export function ContainerForm() {
               control={control}
               render={({ field }) => (
                 <ImageUpload
+                  onUploadingChange={setIsUploading}
                   currentImageUrl={formValues.image_url || undefined}
                   onImageChange={(imageUrl) => {
                     field.onChange(imageUrl || '')
@@ -270,7 +214,7 @@ export function ContainerForm() {
           </Card>
         )}
 
-        <div className="flex justify-between items-center mt-6">
+        <div className="hd-form-actions">
           {isEdit && (
             <Button
               color="danger"
@@ -283,7 +227,7 @@ export function ContainerForm() {
             </Button>
           )}
           <div className="flex gap-2">
-            <Button as={Link} to="/containers" variant="flat">
+            <Button as={Link} to={origin} variant="flat">
               キャンセル
             </Button>
             <Button
@@ -291,7 +235,7 @@ export function ContainerForm() {
               color="primary"
               isLoading={createContainerMutation.isPending || updateContainerMutation.isPending}
               startContent={<Save size={16} />}
-              isDisabled={!formValues.id?.trim() || !formValues.name?.trim() || !formValues.location?.trim() || isCheckingDuplicate || isDuplicateId}
+              isDisabled={isUploading || !formValues.id?.trim() || !formValues.name?.trim() || !formValues.location?.trim() || isCheckingDuplicate || isDuplicateId}
             >
               {isEdit ? '更新' : '作成'}
             </Button>

@@ -1,6 +1,11 @@
+import { useListOrigin } from '@/hooks/useListOrigin'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
+import { InventoryImage } from '@/components/ui/InventoryImage'
+import { ItemStatus } from '@/components/ui/StatusBadge'
 import { useNavigate, Link, useLocation } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
+import { format } from 'date-fns'
 import {
   Button,
   Card,
@@ -8,13 +13,12 @@ import {
   CardHeader,
   Input,
   Textarea,
-  Snippet,
+  Spinner,
 } from '@heroui/react'
-import { ArrowLeft, Save } from 'lucide-react'
-import { useItem, useCreateLoan } from '@/hooks'
+import { ArrowLeft, Save, ChevronRight, Search, Package } from 'lucide-react'
+import { useItem, useItems, useCreateLoan } from '@/hooks'
 
 type LoanFormData = {
-  item_id: string
   student_number: string
   student_name: string
   organization?: string
@@ -22,9 +26,51 @@ type LoanFormData = {
   remarks?: string
 }
 
+function LoanPicker({ onChoose }: { onChoose: (id: string) => void }) {
+  const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const keyword = useDebouncedValue(search.trim())
+  const { data, isLoading, error, refetch } = useItems({
+    search: keyword, status: 'available', page, per_page: 8, sort_by: 'updated_at', sort_order: 'desc',
+  })
+  return (
+    <section className="hd-panel hd-picker">
+      <h2>貸し出す備品を選択</h2>
+      <Input autoFocus aria-label="貸出備品を検索" placeholder="備品名・ラベルID・型番で検索"
+        startContent={<Search size={18} />} value={search} isClearable
+        onValueChange={value => { setPage(1); setSearch(value) }} />
+      {isLoading || keyword !== search.trim() ? <div className="hd-empty">検索中…</div>
+        : error ? <div className="hd-empty" role="alert">備品を取得できませんでした
+          <button className="hd-btn" onClick={() => refetch()}>再試行</button></div>
+        : !data?.data.length ? <p className="hd-empty">該当する貸出可能な備品はありません</p>
+        : data.data.map(item => (
+          <button className="hd-result" data-loan-item key={item.id} onClick={() => onChoose(item.id)}>
+            <Package size={20} />
+            <span className="min-w-0 flex-1 text-left"><strong>{item.name}</strong>
+              <small>{[item.label_id, item.model_number, item.storage_location].filter(Boolean).join(' · ')}</small>
+            </span>
+            <ItemStatus item={item} /><ChevronRight size={16} />
+          </button>
+        ))}
+      {!!data && data.total_pages > 1 && <div className="flex items-center justify-center gap-4 mt-3">
+        <button className="hd-btn" disabled={page === 1} onClick={() => setPage(page - 1)}>前へ</button>
+        {page} / {data.total_pages}
+        <button className="hd-btn" disabled={page === data.total_pages} onClick={() => setPage(page + 1)}>次へ</button>
+      </div>}
+    </section>
+  )
+}
+
 export function LoanForm() {
   const navigate = useNavigate()
   const location = useLocation()
+  const origin = useListOrigin('/loans')
+  const changeItem = (id?: string) => {
+    setSubmitError(null)
+    navigate(id ? '/loans/new?item_id=' + id : '/loans/new', { replace: true, state: location.state })
+    window.scrollTo({ top: 0 })
+  }
+
   const [submitError, setSubmitError] = useState<string | null>(null)
   
   // Get item_id from URL query parameter
@@ -32,7 +78,7 @@ export function LoanForm() {
   const itemId = searchParams.get('item_id')
   
   // Fetch specific item data if item_id is provided
-  const { data: selectedItem } = useItem(itemId || '')
+  const { data: selectedItem, isLoading, error: itemError } = useItem(itemId || '')
   
   // Create loan mutation
   const createLoanMutation = useCreateLoan()
@@ -40,35 +86,39 @@ export function LoanForm() {
   const {
     register,
     handleSubmit,
-    setValue,
     formState: { errors },
   } = useForm<LoanFormData>({
     defaultValues: {
-      item_id: itemId || '',
       student_number: '',
       student_name: '',
       organization: '',
-      loan_date: new Date().toISOString().split('T')[0],
+      loan_date: format(new Date(), 'yyyy-MM-dd'),
       remarks: '',
     },
   })
 
-  // Update form when item_id is available
-  useEffect(() => {
-    if (itemId) {
-      setValue('item_id', itemId)
-    }
-  }, [itemId, setValue])
+  const heading = (
+    <div className="hd-form-title">
+      <Link to={origin} className="hd-link"><ArrowLeft size={16} />一覧に戻る</Link>
+      <h1>新規貸出登録</h1>
+    </div>
+  )
+  if (isLoading) return <div className="hd-empty"><Spinner label="備品情報を読み込み中..." /></div>
+  if (!itemId || itemError || !selectedItem || selectedItem.is_on_loan || selectedItem.is_disposed) {
+    const reason = itemError || !selectedItem ? '備品情報を取得できませんでした。'
+      : selectedItem.is_on_loan ? 'この備品は貸出中です。' : 'この備品は廃棄済みです。'
+    return (
+      <div className="hd-form">
+        {heading}
+        {itemId && <p role="alert" className="mb-4 text-danger">{reason}</p>}
+        <LoanPicker onChoose={changeItem} />
+      </div>
+    )
+  }
 
   const onSubmit = async (data: LoanFormData) => {
     try {
       setSubmitError(null)
-      
-      // Validate required fields
-      if (!data.item_id) {
-        setSubmitError('備品を選択してください。')
-        return
-      }
       
       if (!data.student_number?.trim()) {
         setSubmitError('学籍番号は必須です。')
@@ -87,102 +137,40 @@ export function LoanForm() {
       
       // Clean and prepare data for API
       const loanData = {
-        item_id: data.item_id,
+        item_id: selectedItem.id,
         student_number: data.student_number.trim(),
         student_name: data.student_name.trim(),
         organization: data.organization?.trim() || undefined,
-        loan_date: data.loan_date,
+        loan_date: data.loan_date === format(new Date(), 'yyyy-MM-dd')
+          ? new Date().toISOString() : new Date(`${data.loan_date}T00:00:00`).toISOString(),
         remarks: data.remarks?.trim() || undefined,
       }
       
       await createLoanMutation.mutateAsync(loanData)
-      navigate('/items')
-    } catch (error: any) {
-      console.error('Loan creation error:', error)
-      
-      let errorMessage = '貸出登録に失敗しました。'
-      
-      if (error?.response?.status === 400) {
-        errorMessage = 'リクエストデータに問題があります。入力内容を確認してください。'
-        if (error.response?.data?.message) {
-          errorMessage += ` (${error.response.data.message})`
-        }
-      } else if (error?.response?.status === 404) {
-        errorMessage = '指定された備品が見つかりません。'
-      } else if (error?.response?.status === 409) {
-        errorMessage = 'この備品は既に貸出中です。'
-      } else if (error?.response?.status === 500) {
-        errorMessage = 'サーバーエラーが発生しました。管理者に連絡してください。'
-      } else if (error?.message?.includes('Network Error')) {
-        errorMessage = 'ネットワーク接続を確認してください。'
-      } else if (error instanceof Error) {
-        errorMessage = error.message
-      }
-      
-      setSubmitError(errorMessage)
+      navigate(origin, { replace: true })
+    } catch (error) {
+      setSubmitError((error as Error).message || '貸出登録に失敗しました。')
     }
   }
 
   return (
-    <div>
-      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 mb-6">
-        <Button
-          as={Link}
-          to="/items"
-          variant="light"
-          startContent={<ArrowLeft size={20} />}
-          size="sm"
-        >
-          備品一覧に戻る
-        </Button>
-        <h1 className="text-2xl sm:text-3xl font-bold">新規貸出登録</h1>
-      </div>
-
+    <div className="hd-form">
+      {heading}
       <form onSubmit={handleSubmit(onSubmit)}>
+        <div className="hd-panel hd-loan-choice">
+          {selectedItem.image_url
+            ? <InventoryImage src={selectedItem.image_url} alt={selectedItem.name} className="w-14 h-14 object-cover rounded-lg" thumbnail />
+            : <span className="dash-symbol"><Package size={20} /></span>}
+          <div className="min-w-0 flex-1 break-words">
+            <h2>{selectedItem.name}</h2>
+            <p className="hd-caption">{[selectedItem.label_id, selectedItem.model_number, selectedItem.storage_location].filter(Boolean).join(' · ')}</p>
+          </div>
+          <button type="button" className="hd-btn" disabled={createLoanMutation.isPending} onClick={() => changeItem()}>変更</button>
+        </div>
         <Card>
-          <CardHeader>
-            <h2 className="text-lg sm:text-xl font-semibold">貸出情報</h2>
-          </CardHeader>
+          <CardHeader><h2>貸出情報</h2></CardHeader>
           <CardBody>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2 sm:col-span-2">
-                <label className="text-sm font-medium text-foreground">
-                  貸出備品 <span className="text-danger">*</span>
-                </label>
-                {selectedItem ? (
-                  <Card>
-                    <CardBody className="p-4">
-                      <div className="flex items-center gap-4">
-                        {selectedItem.image_url && (
-                          <img 
-                            src={selectedItem.image_url} 
-                            alt={selectedItem.name}
-                            className="w-16 h-16 object-cover rounded-lg"
-                          />
-                        )}
-                        <div className="flex-1">
-                          <h3 className="text-lg font-semibold">{selectedItem.name}</h3>
-                          <p className="text-sm text-gray-600">ラベルID: {selectedItem.label_id}</p>
-                          {selectedItem.model_number && (
-                            <p className="text-sm text-gray-600">型番: {selectedItem.model_number}</p>
-                          )}
-                          <div className="flex gap-2 mt-2">
-                            <span className="inline-flex items-center px-2 py-1 rounded-full text-xs bg-green-100 text-green-800">
-                              利用可能
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </CardBody>
-                  </Card>
-                ) : (
-                  <div className="text-sm text-gray-500 p-4 border rounded-lg">
-                    備品情報を読み込み中...
-                  </div>
-                )}
-                <input type="hidden" {...register('item_id', { required: '備品を選択してください' })} />
-              </div>
-
               <Input
                 {...register('loan_date', { required: '貸出日は必須です' })}
                 type="date"
@@ -214,7 +202,7 @@ export function LoanForm() {
                 {...register('organization')}
                 label="所属"
                 placeholder="例: 情報工学科"
-                className="sm:col-span-2"
+                className="min-w-0"
               />
             </div>
 
@@ -232,17 +220,17 @@ export function LoanForm() {
         {submitError && (
           <Card className="mt-4">
             <CardBody>
-              <Snippet color="danger" variant="flat" symbol="⚠️">
+              <p role="alert" className="text-danger">
                 {submitError}
-              </Snippet>
+              </p>
             </CardBody>
           </Card>
         )}
 
-        <div className="flex flex-col sm:flex-row justify-end gap-4 mt-6">
+        <div className="hd-form-actions">
           <Button
             as={Link}
-            to="/items"
+            to={origin}
             variant="flat"
             isDisabled={createLoanMutation.isPending}
             size="sm"

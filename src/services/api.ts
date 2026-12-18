@@ -48,9 +48,10 @@ api.interceptors.response.use(
       apiError.message = 'バックエンドサーバーに接続できません。サーバーが起動しているか確認してください。'
       apiError.status = 0
     } else if (error.response?.data && typeof error.response.data === 'object') {
-      const data = error.response.data as any
-      if (data.message) {
-        apiError.message = data.message
+      const data = error.response.data as { message?: string; error?: string; errors?: ApiError['errors'] }
+      const message = data.message || data.error
+      if (typeof message === 'string' && apiError.status < 500) {
+        apiError.message = message
       }
       if (data.errors) {
         apiError.errors = data.errors

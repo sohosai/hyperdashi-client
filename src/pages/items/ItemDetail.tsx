@@ -1,7 +1,12 @@
+import { ItemLoanHistory } from './components/ItemLoanHistory'
+import { useWorkspace } from '@/components/layout/Layout'
+import { useListOrigin } from '@/hooks/useListOrigin'
+import { ItemStatus } from '@/components/ui/StatusBadge'
+import { InventoryImage } from '@/components/ui/InventoryImage'
 import { useParams, Link, useNavigate } from 'react-router-dom'
-import { Button, Card, CardBody, CardHeader, Chip, Image, Spinner, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, Tabs, Tab } from '@heroui/react'
-import { ArrowLeft, Edit, Trash2, QrCode, BarChart3 } from 'lucide-react'
-import { useItem, useDeleteItem, useContainer, useDisposeItem, useUndisposeItem } from '@/hooks'
+import { Button, Card, CardBody, CardHeader, Spinner, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, useDisclosure, Tabs, Tab } from '@heroui/react'
+import { ArrowLeft, Edit, Trash2, ArrowLeftRight, MapPin, Archive, Undo, QrCode, BarChart3 } from 'lucide-react'
+import { useReturnItem, useActiveLoan, useItem, useDeleteItem, useContainer, useDisposeItem, useUndisposeItem } from '@/hooks'
 import { CableVisualization } from '@/components/ui/CableVisualization'
 import { ConnectionVisualization } from '@/components/ui/ConnectionVisualization'
 import { QRCodeDisplay } from '@/components/ui/QRCodeDisplay'
@@ -13,6 +18,10 @@ export function ItemDetail() {
   const itemId = id || ''
 
   const { data: item, isLoading, error } = useItem(itemId)
+  const { confirm } = useWorkspace()
+  const origin = useListOrigin('/items')
+  const loan = useActiveLoan(item?.is_on_loan ? itemId : '')
+  const returnItem = useReturnItem()
   const deleteItemMutation = useDeleteItem()
   const disposeItemMutation = useDisposeItem()
   const undisposeItemMutation = useUndisposeItem()
@@ -38,7 +47,7 @@ export function ItemDetail() {
           variant="light"
           startContent={<ArrowLeft size={20} />}
           className="mb-4"
-          onPress={() => navigate('/items')}
+          onPress={() => navigate(origin)}
         >
           一覧に戻る
         </Button>
@@ -60,7 +69,7 @@ export function ItemDetail() {
           variant="light"
           startContent={<ArrowLeft size={20} />}
           className="mb-4"
-          onPress={() => navigate('/items')}
+          onPress={() => navigate(origin)}
         >
           一覧に戻る
         </Button>
@@ -74,20 +83,30 @@ export function ItemDetail() {
   }
 
   return (
-    <div>
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-        <Button
-          variant="light"
-          startContent={<ArrowLeft size={20} />}
-          size="sm"
-          onPress={() => navigate(-1)}
-        >
-          一覧に戻る
-        </Button>
+    <div className="hd-detail">
+      <Link className="hd-link mb-3" to={origin}><ArrowLeft size={16} />一覧に戻る</Link>
+      <div className="hd-title">
+        <div className="min-w-0 flex-wrap">
+          <h1>{item.name}</h1>
+          <ItemStatus item={item} />
+        </div>
         <div className="flex flex-wrap gap-2">
+          {item.is_on_loan ? (
+            <Button size="sm" color="primary" title="返却" startContent={<Undo size={16} />}
+              isLoading={returnItem.isPending}
+              onPress={() => confirm({
+                action: '返却',
+                subject: `「${item.name}」（${loan.data?.student_name || item.label_id}）`,
+                onConfirm: () => returnItem.mutate(loan.data ? { id: loan.data.id } : { itemId }),
+              })}>返却</Button>
+          ) : !item.is_disposed && (
+            <Link to={'/loans/new?item_id=' + itemId} state={{ list: origin }} className="hd-btn hd-primary">
+              <ArrowLeftRight size={16} />貸出
+            </Link>
+          )}
           <Button
             as={Link}
-            to={`/items/${id}/edit`}
+            to={`/items/${id}/edit`} state={{ list: origin }}
             color="primary"
             variant="flat"
             startContent={<Edit size={16} />}
@@ -101,7 +120,11 @@ export function ItemDetail() {
               color="warning"
               variant="flat"
               startContent={<Trash2 size={16} />}
-              onPress={() => disposeItemMutation.mutate(itemId)}
+              onPress={() => confirm({
+                action: '廃棄', subject: `「${item.name}」（${item.label_id}）`,
+                onConfirm: () => disposeItemMutation.mutate(itemId),
+              })}
+              isDisabled={item.is_on_loan}
               isLoading={disposeItemMutation.isPending}
               size="sm"
               className="text-xs sm:text-sm"
@@ -121,31 +144,35 @@ export function ItemDetail() {
               廃棄解除
             </Button>
           )}
-          <Button
-            color="danger"
-            variant="flat"
-            startContent={<Trash2 size={16} />}
-            onPress={onOpen}
-            size="sm"
-            className="text-xs sm:text-sm"
-          >
-            削除
-          </Button>
         </div>
       </div>
 
+      <div className="hd-storage">
+        <code>{item.label_id}</code>
+        <span><MapPin size={16} />{container?.location || item.storage_location || '保管場所未設定'}</span>
+        {item.storage_type === 'container' && (isContainerLoading
+          ? <span>コンテナ情報を読み込み中…</span>
+          : container ? <Link to={'/containers/' + encodeURIComponent(container.id)}>
+            <Archive size={16} />{container.name}（{container.id}）
+          </Link> : <span>コンテナ情報を取得できません</span>)}
+      </div>
+      {returnItem.error && <p role="alert" className="text-danger mb-3">返却に失敗しました。{returnItem.error.message}</p>}
+      {loan.data && item.is_on_loan && <div className="hd-loan-note">
+        <strong>{loan.data.student_name}</strong>
+        <span>{loan.data.student_number}</span>
+        <span>貸出日 {new Date(loan.data.loan_date).toLocaleDateString('ja-JP')}</span>
+      </div>}
+      {(disposeItemMutation.error || undisposeItemMutation.error) && (
+        <p role="alert" className="mb-3 text-danger">備品の状態を変更できませんでした。</p>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
           <Card>
             <CardHeader>
-              <h1 className="text-xl sm:text-2xl font-bold">{item.name}</h1>
+              <h2>基本情報</h2>
             </CardHeader>
             <CardBody>
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <dt className="text-sm text-default-500">ラベルID</dt>
-                  <dd className="font-medium">{item.label_id}</dd>
-                </div>
+              <dl className="grid grid-cols-2 gap-4">
                 <div>
                   <dt className="text-sm text-default-500">型番</dt>
                   <dd className="font-medium">{item.model_number || '-'}</dd>
@@ -157,7 +184,7 @@ export function ItemDetail() {
                 <div>
                   <dt className="text-sm text-default-500">購入金額</dt>
                   <dd className="font-medium">
-                    {item.purchase_amount ? `¥${item.purchase_amount.toLocaleString()}` : '-'}
+                    {item.purchase_amount != null ? `¥${item.purchase_amount.toLocaleString()}` : '-'}
                   </dd>
                 </div>
                 <div>
@@ -175,54 +202,6 @@ export function ItemDetail() {
                       item.qr_code_type === 'barcode' ? 'バーコード' : 'なし'}
                   </dd>
                 </div>
-                <div>
-                  <dt className="text-sm text-default-500">ステータス</dt>
-                  <dd>
-                    {item.is_disposed ? (
-                      <Chip color="danger" size="sm">廃棄済み</Chip>
-                    ) : item.is_on_loan ? (
-                      <Chip color="warning" size="sm">貸出中</Chip>
-                    ) : (
-                      <Chip color="success" size="sm">利用可能</Chip>
-                    )}
-                  </dd>
-                </div>
-                {/* Storage Information */}
-                <div className="sm:col-span-2">
-                  <dt className="text-sm text-default-500">保管情報</dt>
-                  <dd className="flex flex-wrap gap-2 mt-1">
-                    {item.storage_type === 'container' ? (
-                      isContainerLoading ? (
-                        <Chip variant="flat" color="warning" size="sm">
-                          コンテナ情報を読み込み中...
-                        </Chip>
-                      ) : container ? (
-                        <>
-                          <Chip variant="flat" color="primary" size="sm">
-                            コンテナ: {container.name} ({container.id})
-                          </Chip>
-                          <Chip variant="flat" color="success" size="sm">
-                            場所: {container.location}
-                          </Chip>
-                        </>
-                      ) : (
-                        <Chip variant="flat" color="default" size="sm">
-                          コンテナ情報なし
-                        </Chip>
-                      )
-                    ) : (
-                      item.storage_location ? (
-                        <Chip variant="flat" color="success" size="sm">
-                          {item.storage_location}
-                        </Chip>
-                      ) : (
-                        <Chip variant="flat" color="default" size="sm">
-                          保管場所未設定
-                        </Chip>
-                      )
-                    )}
-                  </dd>
-                </div>
               </dl>
 
               {item.remarks && (
@@ -234,7 +213,7 @@ export function ItemDetail() {
             </CardBody>
           </Card>
 
-          {(item.connection_names?.length || item.cable_color_pattern?.length || item.storage_location) ? (
+          {(item.connection_names?.length || item.cable_color_pattern?.length) ? (
             <Card>
               <CardHeader>
                 <h2 className="text-lg sm:text-xl font-semibold">接続・配線情報</h2>
@@ -243,7 +222,7 @@ export function ItemDetail() {
                 <dl className="space-y-4">
                   {item.connection_names?.length ? (
                     <div>
-                      <dt className="text-sm text-default-500 mb-2">接続名称</dt>
+                      <dt className="text-sm text-default-500 mb-2">接続端子</dt>
                       <dd>
                         <ConnectionVisualization
                           connections={item.connection_names}
@@ -278,13 +257,14 @@ export function ItemDetail() {
               </CardBody>
             </Card>
           ) : null}
+          <ItemLoanHistory id={itemId} />
         </div>
 
         <div className="space-y-4">
           {item.image_url && (
             <Card>
               <CardBody>
-                <Image
+                <InventoryImage
                   src={item.image_url}
                   alt={item.name}
                   className="w-full h-auto rounded-lg"
@@ -303,9 +283,10 @@ export function ItemDetail() {
                 </h2>
               </CardHeader>
               <CardBody className="p-4">
-                <Tabs aria-label="コード表示タイプ">
+                <Tabs aria-label="コード表示タイプ" defaultSelectedKey={item.qr_code_type}>
                   <Tab key="qr" title="QRコード">
                     <QRCodeDisplay
+                      showCard={false}
                       value={item.label_id}
                       size={200}
                       title={`${item.name} (${item.label_id})`}
@@ -313,6 +294,7 @@ export function ItemDetail() {
                   </Tab>
                   <Tab key="barcode" title="バーコード">
                     <BarcodeDisplay
+                      showCard={false}
                       value={item.label_id}
                       format="CODE128"
                       title={`${item.name} (${item.label_id})`}
@@ -330,10 +312,6 @@ export function ItemDetail() {
             <CardBody>
               <dl className="space-y-2">
                 <div>
-                  <dt className="text-sm text-default-500">QRコードタイプ</dt>
-                  <dd className="font-medium">{item.qr_code_type || 'なし'}</dd>
-                </div>
-                <div>
                   <dt className="text-sm text-default-500">登録日時</dt>
                   <dd className="font-medium">
                     {new Date(item.created_at).toLocaleString('ja-JP')}
@@ -348,6 +326,17 @@ export function ItemDetail() {
               </dl>
             </CardBody>
           </Card>
+          <Button
+            color="danger"
+            isDisabled={item.is_on_loan}
+            variant="flat"
+            startContent={<Trash2 size={16} />}
+            onPress={() => { deleteItemMutation.reset(); onOpen() }}
+            size="sm"
+            className="text-xs sm:text-sm"
+          >
+            削除
+          </Button>
         </div>
       </div>
 
@@ -366,6 +355,9 @@ export function ItemDetail() {
                 <p className="text-sm text-default-500">
                   この操作は取り消すことができません。
                 </p>
+                {deleteItemMutation.error && (
+                  <p role="alert" className="text-danger">削除できませんでした。{deleteItemMutation.error.message}</p>
+                )}
               </ModalBody>
               <ModalFooter>
                 <Button variant="light" onPress={onClose}>
@@ -377,10 +369,9 @@ export function ItemDetail() {
                     try {
                       await deleteItemMutation.mutateAsync(itemId)
                       onClose()
-                      navigate('/items')
+                      navigate(origin)
                     } catch (error) {
                       console.error('Delete error:', error)
-                      // TODO: Show error message to user
                     }
                   }}
                   isLoading={deleteItemMutation.isPending}

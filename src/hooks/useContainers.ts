@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { containerService } from '@/services'
 import {
+  containerService,
   CreateContainerRequest,
   UpdateContainerRequest,
   BulkDeleteContainersRequest,
@@ -18,7 +18,19 @@ export function useContainers(params?: {
 }) {
   return useQuery({
     queryKey: ['containers', params],
-    queryFn: () => containerService.listContainers({ page: 1, per_page: 1000, ...params }),
+    queryFn: async () => {
+      const query = { page: 1, per_page: 1000, ...params }
+      const result = await containerService.listContainers(query)
+      if (params?.page || params?.per_page) return result
+      // Selectors and the local advanced filters need every page, even for large inventories.
+      const containers = [...result.containers]
+      const pages = Math.ceil((result.total ?? 0) / (result.per_page || query.per_page))
+      for (let page = 2; page <= pages; page++) {
+        const next = await containerService.listContainers({ ...query, page })
+        containers.push(...next.containers)
+      }
+      return { ...result, containers }
+    },
   })
 }
 
@@ -50,9 +62,9 @@ export function useUpdateContainer() {
   return useMutation({
     mutationFn: ({ id, data }: { id: string; data: Partial<UpdateContainerRequest> }) =>
       containerService.updateContainer(id, data),
-    onSuccess: (_, { id }) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['containers'] })
-      queryClient.invalidateQueries({ queryKey: ['containers', id] })
+      queryClient.invalidateQueries({ queryKey: ['items'] })
     },
   })
 }

@@ -1,9 +1,6 @@
 import { api } from './api'
-import { Item, PaginatedResponse } from '@/types'
-
-type UpdateItemPayload = Partial<Omit<Item, 'id' | 'created_at' | 'updated_at' | 'remarks'>> & {
-  remarks?: string | null
-}
+import type { Item, ItemPayload, PaginatedResponse } from '@/types'
+import { itemParams, type ItemQuery } from '@/utils/itemParams'
 
 function parseFilenameFromContentDisposition(contentDisposition?: string): string | undefined {
   if (!contentDisposition) return undefined
@@ -28,145 +25,20 @@ function parseFilenameFromContentDisposition(contentDisposition?: string): strin
 }
 
 export const itemsService = {
-  async getAll(params?: {
-    page?: number
-    per_page?: number
-    search?: string
-    name?: string
-    label_id?: string
-    model_number?: string
-    connection_names?: string
-    status?: 'available' | 'on_loan' | 'disposed'
-    container_id?: string
-    storage_type?: string
-    cable_color_pattern?: string
-  }): Promise<PaginatedResponse<Item>> {
-    // Transform status parameter to backend field names
-    const apiParams: any = { ...params }
-    const cableColor = apiParams.cable_color_pattern?.trim()
-    const requestedPage = params?.page || 1
-    const requestedPerPage = params?.per_page || 20
-    delete apiParams.cable_color_pattern
-
-    // The items API does not currently support filtering JSON color arrays.
-    // Fetch all matching base records and paginate the color-filtered result here.
-    if (cableColor) {
-      apiParams.page = 1
-      apiParams.per_page = 1000
-    }
-
-    const fallbackSearchCandidates = [apiParams.name, apiParams.label_id, apiParams.model_number]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-
-    // Backward compatibility:
-    // old backends may ignore name/label_id/model_number but still support `search`.
-    if (!apiParams.search && fallbackSearchCandidates.length === 1) {
-      apiParams.search = fallbackSearchCandidates[0]
-    }
-
-    if (params?.status) {
-      delete apiParams.status
-      switch (params.status) {
-        case 'available':
-          apiParams.is_on_loan = false
-          apiParams.is_disposed = false
-          break
-        case 'on_loan':
-          apiParams.is_on_loan = true
-          break
-        case 'disposed':
-          apiParams.is_disposed = true
-          break
-      }
-    }
-
-    const response = await api.get('/items', { params: apiParams })
-    const data = response.data
-
-    if (cableColor) {
-      const totalItems = data.total || 0
-      const totalApiPages = Math.ceil(totalItems / apiParams.per_page)
-      const remainingResponses = totalApiPages > 1
-        ? await Promise.all(
-            Array.from({ length: totalApiPages - 1 }, (_, index) =>
-              api.get('/items', {
-                params: { ...apiParams, page: index + 2 },
-              })
-            )
-          )
-        : []
-
-      const allItems: Item[] = [
-        ...(data.items || []),
-        ...remainingResponses.flatMap(result => result.data.items || []),
-      ]
-      const filteredItems = allItems.filter(item =>
-        item.cable_color_pattern?.includes(cableColor)
-      )
-      const start = (requestedPage - 1) * requestedPerPage
-
-      return {
-        data: filteredItems.slice(start, start + requestedPerPage),
-        total: filteredItems.length,
-        page: requestedPage,
-        per_page: requestedPerPage,
-        total_pages: Math.ceil(filteredItems.length / requestedPerPage),
-      }
-    }
-
-    // Transform API response to match our PaginatedResponse interface
+  async getAll(params?: ItemQuery): Promise<PaginatedResponse<Item>> {
+    const { data } = await api.get('/items', { params: itemParams(params) })
     return {
-      data: data.items || [],
-      total: data.total || 0,
-      page: data.page || 1,
-      per_page: data.per_page || 20,
-      total_pages: Math.ceil((data.total || 0) / (data.per_page || 20)),
+      data: data.items,
+      total: data.total,
+      page: data.page,
+      per_page: data.per_page,
+      total_pages: Math.ceil(data.total / data.per_page),
     }
   },
 
-  async exportCsv(params?: {
-    search?: string
-    name?: string
-    label_id?: string
-    model_number?: string
-    connection_names?: string
-    status?: 'available' | 'on_loan' | 'disposed' | 'all'
-    container_id?: string
-    storage_type?: 'location' | 'container' | 'all'
-  }): Promise<{ blob: Blob; filename: string }> {
-    // Transform status parameter to backend field names (same behavior as getAll)
-    const apiParams: any = { ...params }
-    const fallbackSearchCandidates = [apiParams.name, apiParams.label_id, apiParams.model_number]
-      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-
-    // Backward compatibility with backends that only support `search`.
-    if (!apiParams.search && fallbackSearchCandidates.length === 1) {
-      apiParams.search = fallbackSearchCandidates[0]
-    }
-
-    if (apiParams?.status === 'all') delete apiParams.status
-    if (apiParams?.storage_type === 'all') delete apiParams.storage_type
-
-    if (apiParams?.status) {
-      const status = apiParams.status
-      delete apiParams.status
-
-      switch (status) {
-        case 'available':
-          apiParams.is_on_loan = false
-          apiParams.is_disposed = false
-          break
-        case 'on_loan':
-          apiParams.is_on_loan = true
-          break
-        case 'disposed':
-          apiParams.is_disposed = true
-          break
-      }
-    }
-
+  async exportCsv(params?: ItemQuery): Promise<{ blob: Blob; filename: string }> {
     const response = await api.get<Blob>('/items/csv', {
-      params: apiParams,
+      params: itemParams(params),
       responseType: 'blob',
     })
 
@@ -181,12 +53,12 @@ export const itemsService = {
     return response.data
   },
 
-  async create(data: Omit<Item, 'id' | 'created_at' | 'updated_at'>): Promise<Item> {
+  async create(data: ItemPayload): Promise<Item> {
     const response = await api.post('/items', data)
     return response.data
   },
 
-  async update(id: string, data: UpdateItemPayload): Promise<Item> {
+  async update(id: string, data: Partial<ItemPayload>): Promise<Item> {
     const response = await api.put(`/items/${id}`, data)
     return response.data
   },
@@ -218,7 +90,7 @@ export const itemsService = {
   },
 
   async getByLabelId(labelId: string): Promise<Item> {
-    const response = await api.get(`/items/by-label/${labelId}`)
+    const response = await api.get(`/items/by-label/${encodeURIComponent(labelId)}`)
     return response.data
   },
 

@@ -1,5 +1,8 @@
-import React, { useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { useWorkspace } from '@/components/layout/Layout'
+import { ItemStatus } from '@/components/ui/StatusBadge'
+import { InventoryImage } from '@/components/ui/InventoryImage'
+import React from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import {
     Button,
     Chip,
@@ -13,6 +16,7 @@ import { Eye, Edit, Users, Undo, RotateCcw, Trash2, Package } from 'lucide-react
 import { Item, Container } from '@/types'
 import {
     useUpdateItem,
+    useReturnItem,
     useDisposeItem,
     useUndisposeItem,
 } from '@/hooks'
@@ -55,15 +59,20 @@ export function ItemsTable({
     setPerPage,
     totalPages,
 }: ItemsTableProps) {
+    const { pathname, search } = useLocation()
+    const origin = { list: pathname + search }
+    const { confirm } = useWorkspace()
+    const returnItem = useReturnItem()
     const updateItemMutation = useUpdateItem()
     const disposeItemMutation = useDisposeItem()
     const undisposeItemMutation = useUndisposeItem()
 
-    const handleUpdate = async (id: string, field: keyof Item, value: any) => {
-        await updateItemMutation.mutateAsync({ id, data: { [field]: value } })
+    const actionError = returnItem.error || updateItemMutation.error || disposeItemMutation.error || undisposeItemMutation.error
+    const handleUpdate = (id: string, field: keyof Item, value: string | null) => {
+        updateItemMutation.mutate({ id, data: { [field]: value } })
     }
 
-    const renderCell = useCallback((item: Item, columnKey: React.Key) => {
+    const renderCell = (item: Item, columnKey: React.Key) => {
         const cellValue = item[columnKey as keyof Item]
 
         switch (columnKey) {
@@ -107,29 +116,24 @@ export function ItemsTable({
                 );
             }
             case 'container_id': {
-                const container = containers.find(c => c.id === item.container_id)
+                const containerId = item.storage_type === 'container' ? item.container_id : undefined
+                const container = containers.find(c => c.id === containerId)
                 return (
                     <EditableContainerCell
-                        value={item.container_id || ''}
-                        onSave={(value) => {
-                            // Update container_id and storage_type based on selection
-                            const updates: any = { container_id: value || null }
-                            if (value) {
-                                updates.storage_type = 'container'
-                                updates.storage_location = null
-                            } else {
-                                updates.storage_type = 'location'
-                            }
-                            // Update multiple fields
-                            Object.entries(updates).forEach(([field, val]) => {
-                                handleUpdate(item.id, field as keyof Item, val)
-                            })
-                        }}
+                        value={containerId || ''}
+                        onSave={value => updateItemMutation.mutate({
+                            id: item.id,
+                            data: {
+                                container_id: value || null,
+                                storage_type: value ? 'container' : 'location',
+                                storage_location: containers.find(c => c.id === value)?.location || null,
+                            },
+                        })}
                         containers={containers}
                     >
                         <div className="flex items-center gap-2">
                             <Package size={16} className="text-default-500" />
-                            {container?.name || '-'}
+                            {container?.name || containerId || '-'}
                         </div>
                     </EditableContainerCell>
                 );
@@ -141,23 +145,13 @@ export function ItemsTable({
                     </EditableCell>
                 )
             case 'purchase_year':
-                if (!item.purchase_year) return '-'
-                // Format as yyyy/mm/dd (Wait, purchase_year is number, not Date? ItemForm treats it as number. But list renderer used Date?)
-                // ItemForm: type="number". Item type: purchase_year?: number.
-                // The original code used new Date(item.purchase_year). If it's a year number (2023), new Date(2023) is distinct from new Date("2023").
-                // new Date(2023) -> 1970 + 2023ms. That's wrong.
-                // Let's check the type definition.
-                return item.purchase_year || '-'
-            // The original logic was:
-            /*
-            const date = new Date(item.purchase_year)
-            const yyyy = date.getFullYear()
-            */
-            // If purchase_year is an ISO string in backend, but type says number?
-            // Let's assume it's just a year number for now based on ItemForm.
-            // Wait, if it IS a timestamp, ItemForm uses "purchase_year" as key. 
-            // Let's stick to simple display for now, assuming it's a year.
-
+                return item.purchase_year ?? '-'
+            case 'is_depreciation_target':
+                return item.is_depreciation_target ? '対象' : '対象外'
+            case 'storage_type':
+                return item.storage_type === 'container' ? 'コンテナ' : '保管場所'
+            case 'qr_code_type':
+                return item.qr_code_type === 'qr' ? 'QRコード' : item.qr_code_type === 'barcode' ? 'バーコード' : 'なし'
             case 'created_at':
                 if (!item.created_at) return '-'
                 const createdDate = new Date(item.created_at)
@@ -176,18 +170,15 @@ export function ItemsTable({
                 if (!item.image_url) return '-'
                 return (
                     <div className="flex items-center">
-                        <img
+                        <InventoryImage expandable thumbnail
                             src={item.image_url}
-                            alt="Item"
+                            alt={item.name}
                             className="w-10 h-10 object-cover rounded border cursor-pointer hover:opacity-80 transition-opacity"
-                            onClick={() => window.open(item.image_url, '_blank')}
-                            title="クリックで拡大表示"
                         />
                     </div>
                 )
             case 'is_disposed':
-                if (item.is_disposed) return <Chip color="danger" size="sm">廃棄済み</Chip>
-                return <Chip color="success" size="sm">利用可能</Chip>
+                return <ItemStatus item={item} />
             case 'connection_names':
                 if (!item.connection_names || item.connection_names.length === 0) {
                     return <span className="text-default-400">-</span>
@@ -211,16 +202,16 @@ export function ItemsTable({
                 )
             case 'actions':
                 return (
-                    <div className="flex gap-1 justify-end">
-                        <Button as={Link} to={`/items/${item.id}`} isIconOnly size="sm" variant="light" title="詳細">
+                    <div className="hd-row-actions">
+                        <Button as={Link} state={origin} to={`/items/${item.id}`} isIconOnly size="sm" variant="light" aria-label={item.name + 'の詳細'} title="詳細">
                             <Eye size={16} />
                         </Button>
-                        <Button as={Link} to={`/items/${item.id}/edit`} isIconOnly size="sm" variant="light" color="primary" title="編集">
+                        <Button as={Link} state={origin} to={`/items/${item.id}/edit`} isIconOnly size="sm" variant="light" color="primary" aria-label={item.name + 'を編集'} title="編集">
                             <Edit size={16} />
                         </Button>
                         {!item.is_disposed && !item.is_on_loan && (
                             <Button
-                                as={Link}
+                                as={Link} state={origin}
                                 to={`/loans/new?item_id=${item.id}`}
                                 size="sm"
                                 variant="flat"
@@ -232,17 +223,27 @@ export function ItemsTable({
                                 貸出
                             </Button>
                         )}
-                        {!item.is_disposed && item.is_on_loan && (
-                            <Button isIconOnly size="sm" variant="light" color="warning" title="返却" onPress={() => console.log('return item')} isLoading={false}>
-                                <Undo size={16} />
+                        {item.is_on_loan && (
+                            <Button size="sm" variant="flat" color="warning" title="返却" startContent={<Undo size={14} />}
+                                onPress={() => confirm({
+                                    action: '返却', subject: `「${item.name}」（${item.label_id}）`,
+                                    onConfirm: () => returnItem.mutate({ itemId: item.id }),
+                                })}
+                                isDisabled={returnItem.isPending}
+                                isLoading={returnItem.isPending && 'itemId' in returnItem.variables && returnItem.variables.itemId === item.id}>
+                                返却
                             </Button>
                         )}
                         {item.is_disposed ? (
-                            <Button isIconOnly size="sm" variant="light" color="success" title="復元" onPress={() => undisposeItemMutation.mutate(item.id)} isLoading={undisposeItemMutation.isPending}>
+                            <Button isIconOnly size="sm" variant="light" color="success" title="復元" aria-label={item.name + 'を復元'} onPress={() => undisposeItemMutation.mutate(item.id)} isLoading={undisposeItemMutation.isPending && undisposeItemMutation.variables === item.id}>
                                 <RotateCcw size={16} />
                             </Button>
                         ) : (
-                            <Button isIconOnly size="sm" variant="light" color="danger" title="廃棄" onPress={() => disposeItemMutation.mutate(item.id)} isLoading={disposeItemMutation.isPending}>
+                            <Button isIconOnly size="sm" variant="light" color="danger" title="廃棄" aria-label={item.name + 'を廃棄'}
+                                onPress={() => confirm({
+                                    action: '廃棄', subject: `「${item.name}」（${item.label_id}）`,
+                                    onConfirm: () => disposeItemMutation.mutate(item.id),
+                                })} isDisabled={item.is_on_loan || disposeItemMutation.isPending} isLoading={disposeItemMutation.isPending && disposeItemMutation.variables === item.id}>
                                 <Trash2 size={16} />
                             </Button>
                         )}
@@ -251,21 +252,28 @@ export function ItemsTable({
             default:
                 return cellValue as React.ReactNode
         }
-    }, [containers, updateItemMutation, disposeItemMutation, undisposeItemMutation])
+    }
 
-    const renderCard = useCallback((item: Item) => (
+    const renderCard = (item: Item) => (
         <div className="flex flex-col gap-2">
-            <div className="font-bold text-lg">{item.name}</div>
+            <Link className="font-semibold text-base break-words" state={origin} to={`/items/${item.id}`}>{item.name}</Link>
             <div className="text-sm text-default-500">{item.label_id}</div>
-            <div>{renderCell(item, 'is_disposed')}</div>
+            <div className="flex flex-wrap items-center gap-2">
+                {renderCell(item, 'is_disposed')}
+                <span className="text-sm text-default-600">{item.storage_location || '保管場所未設定'}</span>
+            </div>
+            {item.storage_type === 'container' && <div className="text-sm">コンテナ: {containers.find(c => c.id === item.container_id)?.name || item.container_id}</div>}
+            {!!item.connection_names?.length && renderCell(item, 'connection_names')}
+            {!!item.cable_color_pattern?.length && renderCell(item, 'cable_color_pattern')}
             <div className="flex justify-end">
                 {renderCell(item, 'actions')}
             </div>
         </div>
-    ), [renderCell])
+    )
 
     return (
-        <div className="bg-content1 border border-default-200 rounded-lg shadow-md p-2 mb-4 transition-colors duration-200">
+        <div className="hd-table-panel">
+            {actionError && <p role="alert" className="text-danger p-2">操作に失敗しました。{actionError.message}</p>}
             <EnhancedList<Item>
                 items={items}
                 columns={columns}
@@ -279,21 +287,21 @@ export function ItemsTable({
                 selectedKeys={selectionKeys}
                 onSelectionChange={onSelectionChange}
             />
-            {totalPages > 1 && (
-                <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-4 px-2">
-                    <div className="flex items-center gap-2 text-sm text-default-500">
+            {total > 0 && (
+                <div className="hd-pagination">
+                    <div className="flex flex-wrap justify-center items-center gap-2 text-sm text-default-500">
                         <span>
                             {total}件中 {(page - 1) * perPage + 1}-{Math.min(page * perPage, total)}件を表示
                         </span>
                         <Select
                             size="sm"
                             className="w-20"
+                            disallowEmptySelection
                             aria-label="表示件数"
                             selectedKeys={new Set([perPage.toString()])}
                             onSelectionChange={(keys) => {
                                 const value = Array.from(keys)[0] as string
                                 setPerPage(Number(value))
-                                setPage(1)
                             }}
                         >
                             <SelectItem key="10">10</SelectItem>
@@ -303,19 +311,18 @@ export function ItemsTable({
                         </Select>
                         <span className="text-sm text-default-500">件/ページ</span>
                     </div>
-                    <Pagination
+                    {totalPages > 1 && <Pagination
                         isCompact
                         showControls
-                        showShadow
+                        aria-label="備品一覧のページ"
                         color="primary"
                         page={page}
                         total={totalPages}
                         onChange={(newPage) => {
                             setPage(newPage)
-                            // Scroll to top when page changes
-                            window.scrollTo({ top: 0, behavior: 'smooth' })
+                            window.scrollTo({ top: 0 })
                         }}
-                    />
+                    />}
                 </div>
             )}
         </div>

@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from 'react'
+import { sameConnectors, splitConnector } from '@/utils/connectors'
+import { useMemo } from 'react'
 import { Button, Chip, Select, SelectItem, Alert } from '@heroui/react'
 import { X, AlertTriangle, Shuffle } from 'lucide-react'
-import { useCableColors, useItems } from '@/hooks'
+import { useCableColors, useCableCandidates } from '@/hooks'
 
 interface CableColorInputProps {
   label: string
@@ -20,12 +21,11 @@ export function CableColorInput({
   connectionNames = [],
   currentItemId
 }: CableColorInputProps) {
-  const [conflictItems, setConflictItems] = useState<any[]>([])
   const { data: cableColorsData } = useCableColors()
-  const { data: itemsData } = useItems({ per_page: 1000 }) // Get all items for conflict detection
+  const { data: itemsData, isLoading, isError } = useCableCandidates(splitConnector(connectionNames[0] ?? '').name)
 
   const cableColors = cableColorsData?.data || []
-  const allItems = itemsData?.data || []
+  const allItems = useMemo(() => itemsData?.data ?? [], [itemsData])
 
   const removeColor = (index: number) => {
     const newValues = values.filter((_, i) => i !== index)
@@ -33,10 +33,9 @@ export function CableColorInput({
   }
 
   // Check for color combination conflicts
-  useEffect(() => {
+  const conflictItems = useMemo(() => {
     if (values.length === 0 || connectionNames.length === 0) {
-      setConflictItems([])
-      return
+      return []
     }
 
     const conflicts = allItems.filter(item => {
@@ -44,15 +43,7 @@ export function CableColorInput({
       if (currentItemId && item.id === currentItemId) return false
 
       // Check if connections match (order-independent)
-      const itemConnections = item.connection_names || []
-      const sortedItemConnections = [...itemConnections].sort()
-      const sortedConnectionNames = [...connectionNames].sort()
-
-      const hasMatchingConnections =
-        sortedItemConnections.length === sortedConnectionNames.length &&
-        sortedItemConnections.every((conn, index) => conn === sortedConnectionNames[index])
-
-      if (!hasMatchingConnections) return false
+      if (!sameConnectors(item.connection_names ?? [], connectionNames)) return false
 
       // Check if color pattern matches exactly (order-dependent)
       const itemColors = item.cable_color_pattern || []
@@ -61,7 +52,7 @@ export function CableColorInput({
       return itemColors.every((color, index) => color === values[index])
     })
 
-    setConflictItems(conflicts)
+    return conflicts
   }, [values, connectionNames, allItems, currentItemId])
 
   // Generate random color combination
@@ -86,15 +77,7 @@ export function CableColorInput({
       const wouldConflict = allItems.some(item => {
         if (currentItemId && item.id === currentItemId) return false
 
-        const itemConnections = item.connection_names || []
-        const sortedItemConnections = [...itemConnections].sort()
-        const sortedConnectionNames = [...connectionNames].sort()
-
-        const hasMatchingConnections =
-          sortedItemConnections.length === sortedConnectionNames.length &&
-          sortedItemConnections.every((conn, index) => conn === sortedConnectionNames[index])
-
-        if (!hasMatchingConnections) return false
+        if (!sameConnectors(item.connection_names ?? [], connectionNames)) return false
 
         const itemColors = item.cable_color_pattern || []
         if (itemColors.length !== selectedColors.length) return false
@@ -169,9 +152,6 @@ export function CableColorInput({
     return colorName
   }
 
-  // Memoize available colors to ensure stable reference
-  const availableColors = useMemo(() => cableColors, [cableColors])
-
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -182,11 +162,12 @@ export function CableColorInput({
           color="secondary"
           startContent={<Shuffle size={14} />}
           onPress={generateRandomColors}
-          isDisabled={cableColors.length < 3}
+          isDisabled={cableColors.length < 3 || isLoading || isError}
         >
           ランダム3色
         </Button>
       </div>
+      {isError && <p role="alert" className="text-danger text-sm">色の組み合わせの重複を確認できませんでした。</p>}
 
       {/* Conflict Warning */}
       {conflictItems.length > 0 && (
@@ -217,7 +198,8 @@ export function CableColorInput({
 
       <div className="flex gap-2">
         <Select
-          items={availableColors}
+          aria-label="ケーブル色を追加"
+          items={cableColors}
           placeholder="色を選択してください"
           selectedKeys={[]}
           onSelectionChange={(keys) => {
@@ -281,6 +263,7 @@ export function CableColorInput({
                 endContent={
                   <button
                     type="button"
+                    aria-label={String(index + 1) + "番目の色を削除"}
                     onClick={(e) => {
                       e.preventDefault()
                       e.stopPropagation()

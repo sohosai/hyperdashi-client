@@ -20,11 +20,17 @@ export interface Item {
   created_at: string
   updated_at: string
 }
+type NullableField = 'model_number' | 'remarks' | 'purchase_year' | 'purchase_amount' | 'durability_years'
+  | 'storage_location' | 'container_id' | 'image_url'
+export type ItemPayload = Omit<Item, 'id' | 'created_at' | 'updated_at' | NullableField> & {
+  [K in NullableField]?: Item[K] | null
+}
+
 export interface Container {
   id: string;
   name: string;
   location?: string;
-  remarks?: string;
+  description?: string;
   image_url?: string;
   is_disposed: boolean;
   created_at: string;
@@ -43,6 +49,8 @@ export interface Loan {
   remarks?: string
   created_at: string
   updated_at: string
+  item_name?: string
+  item_label_id?: string
   item?: Item
 }
 

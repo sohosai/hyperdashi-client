@@ -1,13 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useId } from 'react'
 import { Input } from '@heroui/react'
 
 interface EditableCellProps {
   value: string;
   onSave: (value: string) => void;
+  suggestions?: string[];
   children: React.ReactNode;
 }
 
-export function EditableCell({ value, onSave, children }: EditableCellProps) {
+export function EditableCell({ value, onSave, children, suggestions }: EditableCellProps) {
+  const listId = useId()
   const [isEditing, setIsEditing] = useState(false)
   const [currentValue, setCurrentValue] = useState(value)
 
@@ -27,6 +29,7 @@ export function EditableCell({ value, onSave, children }: EditableCellProps) {
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return
     if (e.key === 'Enter') {
       handleSave()
     } else if (e.key === 'Escape') {
@@ -37,21 +40,29 @@ export function EditableCell({ value, onSave, children }: EditableCellProps) {
 
   if (isEditing) {
     return (
-      <Input
-        autoFocus
-        aria-label="Editable cell"
-        value={currentValue}
-        onValueChange={setCurrentValue}
-        onBlur={handleSave}
-        onKeyDown={handleKeyDown}
-        size="sm"
-        className="w-full"
-      />
+      <>
+        <Input
+          list={suggestions ? listId : undefined}
+          autoFocus
+          aria-label={suggestions ? '場所' : 'セルを編集'}
+          value={currentValue}
+          onValueChange={setCurrentValue}
+          onBlur={handleSave}
+          onKeyDown={handleKeyDown}
+          size="sm"
+          className="w-full min-w-[120px]"
+        />
+        {suggestions && (
+          <datalist id={listId}>
+            {suggestions.map(value => <option key={value} value={value} />)}
+          </datalist>
+        )}
+      </>
     )
   }
 
   return (
-    <div onDoubleClick={handleDoubleClick} className="cursor-pointer w-full h-full p-2 -m-2">
+    <div data-editable title="ダブルクリックで編集" onDoubleClick={handleDoubleClick}>
       {children}
     </div>
   )

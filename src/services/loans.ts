@@ -1,21 +1,27 @@
 import { api } from './api'
 import { Loan, PaginatedResponse } from '@/types'
 
+export interface LoanQuery {
+  page?: number
+  per_page?: number
+  search?: string
+  active_only?: boolean
+  item_id?: string
+  student_number?: string
+  sort_by?: string
+  sort_order?: 'asc' | 'desc'
+  loaned_from?: string
+  loaned_before?: string
+}
+
 export const loansService = {
-  async getAll(params?: {
-    page?: number
-    per_page?: number
-    search?: string
-    status?: 'active' | 'returned'
-    item_id?: string
-    student_number?: string
-  }): Promise<PaginatedResponse<Loan>> {
+  async getAll(params?: LoanQuery): Promise<PaginatedResponse<Loan>> {
     const response = await api.get('/loans', { params })
     const data = response.data
     
     // Transform API response to match our PaginatedResponse interface
     return {
-      data: data.loans || data.items || data || [],
+      data: data.loans || [],
       total: data.total || 0,
       page: data.page || 1,
       per_page: data.per_page || 20,
@@ -49,7 +55,6 @@ export const loansService = {
     item_id?: string
     student_number?: string
   }): Promise<PaginatedResponse<Loan>> {
-    const response = await api.get('/loans/history', { params })
-    return response.data
+    return loansService.getAll(params)
   },
 }
